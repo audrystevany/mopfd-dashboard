@@ -1,0 +1,59 @@
+import { AbsensiData, InsuranceData, InvoiceData, KpiData, RecruitmentData, SalaryData, Manpower } from "./types";
+
+export const mockAbsensi: AbsensiData[] = [
+  { status: 'Hadir', count: 850 },
+  { status: 'Cuti', count: 45 },
+  { status: 'Dinas Luar', count: 30 },
+  { status: 'Sakit/Izin', count: 75 },
+];
+
+export const mockKpi: KpiData[] = [
+  { id: '1', name: 'Budi Santoso', score: 98, trend: 'up' },
+  { id: '2', name: 'Siti Aminah', score: 95, trend: 'up' },
+  { id: '3', name: 'Agus Wijaya', score: 92, trend: 'flat' },
+  { id: '4', name: 'Rina Kusuma', score: 88, trend: 'down' },
+  { id: '5', name: 'Dewi Lestari', score: 85, trend: 'flat' },
+];
+
+export const mockSalary: SalaryData[] = [
+  { month: 'Jan', budget: 500, actual: 480 },
+  { month: 'Feb', budget: 500, actual: 490 },
+  { month: 'Mar', budget: 520, actual: 515 },
+  { month: 'Apr', budget: 520, actual: 530 },
+  { month: 'May', budget: 550, actual: 540 },
+  { month: 'Jun', budget: 550, actual: 545 },
+];
+
+export const mockInsurance: InsuranceData[] = [
+  { status: 'Aktif', count: 920 },
+  { status: 'Masa Tenggang', count: 50 },
+  { status: 'Tidak Aktif', count: 30 },
+];
+
+export const mockInvoices: InvoiceData[] = [
+  { id: 'INV-2023-001', client: 'PT Alpha', amount: 150000000, status: 'Paid' },
+  { id: 'INV-2023-002', client: 'PT Beta', amount: 200000000, status: 'Approved' },
+  { id: 'INV-2023-003', client: 'CV Gamma', amount: 75000000, status: 'Submitted' },
+  { id: 'INV-2023-004', client: 'PT Delta', amount: 300000000, status: 'Draft' },
+];
+
+export const mockRecruitment: RecruitmentData[] = [
+  { role: 'Teknisi Lapangan', target: 50, fulfilled: 45 },
+  { role: 'Supervisor', target: 10, fulfilled: 8 },
+  { role: 'Admin Proyek', target: 5, fulfilled: 5 },
+  { role: 'Safety Officer', target: 8, fulfilled: 4 },
+];
+
+export const mockManpower: Manpower[] = [
+  { id: 'MP-001', name: 'Ahmad Subarjo', role: 'Teknisi Lapangan', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 2, basicSalary: 4500000, allowance: 750000, overtimeRate: 30000 },
+  { id: 'MP-002', name: 'Bambang Tri', role: 'Teknisi Lapangan', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 30000 },
+  { id: 'MP-003', name: 'Cahyo Utomo', role: 'Supervisor', project: 'Project Site Beta', status: 'Cuti', overtimeHours: 0, basicSalary: 6500000, allowance: 1200000, overtimeRate: 45000 },
+  { id: 'MP-004', name: 'Dedi Kurniawan', role: 'Teknisi Lapangan', project: 'Project Site Delta', status: 'Dinas Luar', overtimeHours: 4, basicSalary: 4800000, allowance: 800000, overtimeRate: 32000 },
+  { id: 'MP-005', name: 'Eko Prasetyo', role: 'Safety Officer', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 1, basicSalary: 5500000, allowance: 1000000, overtimeRate: 40000 },
+  { id: 'MP-006', name: 'Farhan Azis', role: 'Teknisi Lapangan', project: 'Project Site Beta', status: 'Sakit/Izin', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 30000 },
+  { id: 'MP-007', name: 'Gilang Ramadhan', role: 'Admin Proyek', project: 'HQ Operations', status: 'Hadir', overtimeHours: 0, basicSalary: 5000000, allowance: 900000, overtimeRate: 35000 },
+  { id: 'MP-008', name: 'Hendra Wijaya', role: 'Teknisi Lapangan', project: 'Project Site Delta', status: 'Hadir', overtimeHours: 3, basicSalary: 4500000, allowance: 750000, overtimeRate: 30000 },
+  { id: 'MP-009', name: 'Indra Hermawan', role: 'Supervisor', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 2, basicSalary: 6500000, allowance: 1500000, overtimeRate: 45000 },
+  { id: 'MP-010', name: 'Joko Susilo', role: 'Teknisi Lapangan', project: 'Project Site Beta', status: 'Cuti', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 30000 },
+];
+

@@ -1,0 +1,686 @@
+import React, { useState } from 'react';
+import { 
+  Users, Search, Edit2, Check, X, Plus, Filter, 
+  Coins, FileSpreadsheet, Download, Upload, AlertCircle, CheckCircle2, Trash2,
+  XCircle, Settings
+} from 'lucide-react';
+import { Card, CardTitle } from './Card';
+import { Role, Manpower } from '../types';
+import { useAppContext } from '../store';
+import { cn } from '../lib/utils';
+
+export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: { role: Role; detailed?: boolean; onNavigate?: () => void }) {
+  const { manpowerList, setManpowerList } = useAppContext();
+  
+  // Search and Filters
+  const [searchQuery, setSearchQuery] = useState("");
+  const [projectFilter, setProjectFilter] = useState("Semua");
+  
+  // Notification Toast
+  const [notification, setNotification] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  
+  // Inline editing state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<{
+    basicSalary: number;
+    allowance: number;
+    overtimeRate: number;
+    role: string;
+    project: string;
+  }>({
+    basicSalary: 0,
+    allowance: 0,
+    overtimeRate: 0,
+    role: "",
+    project: ""
+  });
+
+  // Reference Data State
+  const [availableRoles, setAvailableRoles] = useState<string[]>([
+    "Teknisi Lapangan", "Supervisor", "Admin Proyek", "Safety Officer"
+  ]);
+  const [availableProjects, setAvailableProjects] = useState<string[]>([
+    "Project Site Alpha", "Project Site Beta", "Project Site Delta", "HQ Operations"
+  ]);
+
+  // Settings UI State
+  const [showSettings, setShowSettings] = useState(false);
+  const [newRoleInput, setNewRoleInput] = useState("");
+  const [newProjectInput, setNewProjectInput] = useState("");
+
+  const handleAddRole = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newRoleInput.trim() && !availableRoles.includes(newRoleInput.trim())) {
+      setAvailableRoles([...availableRoles, newRoleInput.trim()]);
+      setNewRoleInput("");
+      triggerNotification(`Role "${newRoleInput.trim()}" berhasil ditambahkan.`);
+    }
+  };
+
+  const handleRemoveRole = (roleToRemove: string) => {
+    setAvailableRoles(availableRoles.filter(r => r !== roleToRemove));
+    triggerNotification(`Role "${roleToRemove}" berhasil dihapus.`);
+  };
+
+  const handleAddProject = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newProjectInput.trim() && !availableProjects.includes(newProjectInput.trim())) {
+      setAvailableProjects([...availableProjects, newProjectInput.trim()]);
+      setNewProjectInput("");
+      triggerNotification(`Project "${newProjectInput.trim()}" berhasil ditambahkan.`);
+    }
+  };
+
+  const handleRemoveProject = (projectToRemove: string) => {
+    setAvailableProjects(availableProjects.filter(p => p !== projectToRemove));
+    triggerNotification(`Project "${projectToRemove}" berhasil dihapus.`);
+  };
+
+  // Adding new manpower state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newRole, setNewRole] = useState(availableRoles[0] || "");
+  const [newProject, setNewProject] = useState(availableProjects[0] || "");
+  const [newBasicSalary, setNewBasicSalary] = useState("4500000");
+  const [newAllowance, setNewAllowance] = useState("500000");
+  const [newOvertimeRate, setNewOvertimeRate] = useState("30000");
+
+  const triggerNotification = (text: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ text, type });
+    setTimeout(() => {
+      setNotification(null);
+    }, 4000);
+  };
+
+  const formatIDR = (num: number) => {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num);
+  };
+
+  if (!detailed) {
+    return (
+      <Card>
+        <div className="mb-4 flex items-center justify-between">
+          <div>
+            <CardTitle className="mb-0">Base Data Manpower</CardTitle>
+            <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Master Gaji & Overtime</span>
+          </div>
+          <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-1 rounded">Master DB</span>
+        </div>
+        
+        <div className="space-y-4 mt-2">
+          <div className="flex justify-between items-center text-xs">
+            <span className="text-slate-500 font-medium">Total Karyawan</span>
+            <span className="font-bold text-slate-900 font-mono">{manpowerList.length} org</span>
+          </div>
+          <div className="flex justify-between items-center text-xs">
+            <span className="text-slate-500 font-medium">Total Gaji Pokok</span>
+            <span className="font-bold text-emerald-600 font-mono">{formatIDR(manpowerList.reduce((acc, curr) => acc + curr.basicSalary, 0))}</span>
+          </div>
+          <div className="flex justify-between items-center text-xs">
+            <span className="text-slate-500 font-medium">Total Tunjangan</span>
+            <span className="font-bold text-violet-600 font-mono">{formatIDR(manpowerList.reduce((acc, curr) => acc + curr.allowance, 0))}</span>
+          </div>
+          <div className="flex justify-between items-center text-xs border-b border-slate-100 pb-3">
+            <span className="text-slate-500 font-medium">Rata-rata Rate Overtime</span>
+            <span className="font-bold text-amber-600 font-mono">{formatIDR(Math.round(manpowerList.reduce((acc, curr) => acc + curr.overtimeRate, 0) / (manpowerList.length || 1)))}/jam</span>
+          </div>
+          
+          <button
+            onClick={onNavigate}
+            className="w-full flex items-center justify-center py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all gap-1.5 shadow-sm mt-1"
+          >
+            <Users className="w-3.5 h-3.5" />
+            Kelola Base Data
+          </button>
+        </div>
+      </Card>
+    );
+  }
+
+  const handleStartEdit = (m: Manpower) => {
+    setEditingId(m.id);
+    setEditForm({
+      basicSalary: m.basicSalary || 0,
+      allowance: m.allowance || 0,
+      overtimeRate: m.overtimeRate || 0,
+      role: m.role,
+      project: m.project
+    });
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+  };
+
+  const handleSaveEdit = (id: string) => {
+    setManpowerList(prev => prev.map(m => {
+      if (m.id === id) {
+        return {
+          ...m,
+          basicSalary: editForm.basicSalary,
+          allowance: editForm.allowance,
+          overtimeRate: editForm.overtimeRate,
+          role: editForm.role,
+          project: editForm.project
+        };
+      }
+      return m;
+    }));
+    setEditingId(null);
+    triggerNotification("Data base manpower berhasil diperbarui!");
+  };
+
+  const handleAddManpower = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) {
+      triggerNotification("Nama tidak boleh kosong!", "error");
+      return;
+    }
+
+    const nextId = `MP-${String(manpowerList.length + 1).padStart(3, '0')}`;
+    const newItem: Manpower = {
+      id: nextId,
+      name: newName,
+      role: newRole,
+      project: newProject,
+      status: 'Hadir',
+      overtimeHours: 0,
+      basicSalary: parseInt(newBasicSalary) || 0,
+      allowance: parseInt(newAllowance) || 0,
+      overtimeRate: parseInt(newOvertimeRate) || 0
+    };
+
+    setManpowerList(prev => [newItem, ...prev]);
+    setNewName("");
+    setNewBasicSalary("4500000");
+    setNewAllowance("500000");
+    setNewOvertimeRate("30000");
+    setShowAddForm(false);
+    triggerNotification(`Manpower baru ${newName} berhasil disimpan ke database!`);
+  };
+
+  const handleDelete = (id: string, name: string) => {
+    if (confirm(`Apakah Anda yakin ingin menghapus ${name} dari master database?`)) {
+      setManpowerList(prev => prev.filter(m => m.id !== id));
+      triggerNotification(`Karyawan ${name} telah dihapus dari database.`);
+    }
+  };
+
+  const handleExportCSV = () => {
+    try {
+      const headers = "ID,Nama,Jabatan,Proyek,Gaji Pokok,Tunjangan,Rate Lembur/Jam\n";
+      const rows = manpowerList.map(m => 
+        `${m.id},"${m.name}","${m.role}","${m.project}",${m.basicSalary},${m.allowance},${m.overtimeRate}`
+      ).join("\n");
+      
+      const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", `BASE_DATA_MANPOWER_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      triggerNotification("Berhasil mengekspor base data ke format Excel/CSV!");
+    } catch (e) {
+      triggerNotification("Gagal ekspor data.", "error");
+    }
+  };
+
+  // Filtered List
+  const filteredList = manpowerList.filter(m => {
+    const matchesSearch = 
+      m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.role.toLowerCase().includes(searchQuery.toLowerCase());
+    
+    const matchesProject = projectFilter === "Semua" || m.project === projectFilter;
+    return matchesSearch && matchesProject;
+  });
+
+  // Calculate Metrics
+  const totalHeadcount = filteredList.length;
+  const totalBaseSalary = filteredList.reduce((acc, curr) => acc + (curr.basicSalary || 0), 0);
+  const totalAllowance = filteredList.reduce((acc, curr) => acc + (curr.allowance || 0), 0);
+  const avgOvertimeRate = filteredList.length > 0 
+    ? Math.round(filteredList.reduce((acc, curr) => acc + (curr.overtimeRate || 0), 0) / filteredList.length)
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Toast Notification */}
+      {notification && (
+        <div className={cn(
+          "fixed bottom-5 right-5 z-50 p-4 rounded-xl shadow-lg border text-xs font-bold flex items-center space-x-2 animate-bounce transition-all",
+          notification.type === 'success' 
+            ? "bg-emerald-50 border-emerald-200 text-emerald-800" 
+            : "bg-rose-50 border-rose-200 text-rose-800"
+        )}>
+          {notification.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-rose-600" />}
+          <span>{notification.text}</span>
+        </div>
+      )}
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
+          <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+            <Users className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Total Headcount</p>
+            <h3 className="text-lg font-bold text-slate-900">{totalHeadcount} Karyawan</h3>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
+          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+            <Coins className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Total Gaji Pokok</p>
+            <h3 className="text-lg font-bold text-slate-900">{formatIDR(totalBaseSalary)}</h3>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
+          <div className="p-3 bg-violet-50 text-violet-600 rounded-xl">
+            <Coins className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Total Tunjangan</p>
+            <h3 className="text-lg font-bold text-slate-900">{formatIDR(totalAllowance)}</h3>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
+          <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
+            <Coins className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Rata-rata Rate Overtime</p>
+            <h3 className="text-lg font-bold text-slate-900">{formatIDR(avgOvertimeRate)} /jam</h3>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Database Table Container */}
+      <Card>
+        {/* Card Header Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4 mb-4 gap-3">
+          <div>
+            <CardTitle className="mb-0">Base Data Keuangan & Payroll Manpower</CardTitle>
+            <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Master Database & Financial Variables</span>
+          </div>
+
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              onClick={handleExportCSV}
+              className="flex items-center justify-center px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors border border-slate-200 gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600" />
+              Export CSV
+            </button>
+            <button
+              onClick={() => setShowSettings(!showSettings)}
+              className="flex items-center justify-center px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors border border-slate-200 gap-1.5"
+            >
+              <Settings className="w-3.5 h-3.5 text-slate-600" />
+              Kelola Role & Project
+            </button>
+            <button
+              onClick={() => setShowAddForm(!showAddForm)}
+              className="flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors gap-1 shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Manpower
+            </button>
+          </div>
+        </div>
+
+        {/* Search, Filter Controls */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
+          {/* Search Box */}
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Cari berdasarkan nama, ID, jabatan..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 pr-4 py-1.5 w-full bg-slate-50 border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-semibold"
+            />
+          </div>
+
+          {/* Project Filter */}
+          <div className="flex items-center space-x-1.5 w-full sm:w-auto justify-end">
+            <Filter className="w-3.5 h-3.5 text-slate-400" />
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              className="bg-slate-50 border border-slate-200 text-slate-600 text-xs rounded p-1.5 focus:outline-none font-bold cursor-pointer"
+            >
+              <option value="Semua">Semua Lokasi Proyek</option>
+              {availableProjects.map(p => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Settings Form */}
+        {showSettings && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 space-y-4">
+            <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-2">Kelola Referensi Role & Project</h4>
+            
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Manage Roles */}
+              <div>
+                <h5 className="text-[10px] uppercase text-slate-500 font-bold mb-2">Daftar Role / Jabatan</h5>
+                <ul className="space-y-2 mb-3 max-h-32 overflow-y-auto">
+                  {availableRoles.map(r => (
+                    <li key={r} className="flex items-center justify-between bg-white px-2 py-1.5 rounded border border-slate-100 text-xs font-semibold text-slate-700">
+                      {r}
+                      <button onClick={() => handleRemoveRole(r)} className="text-slate-400 hover:text-rose-600 transition-colors">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                  {availableRoles.length === 0 && (
+                    <li className="text-[10px] text-slate-400 text-center py-2">Belum ada role</li>
+                  )}
+                </ul>
+                <form onSubmit={handleAddRole} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newRoleInput}
+                    onChange={(e) => setNewRoleInput(e.target.value)}
+                    placeholder="Tambah Role Baru..."
+                    className="flex-1 bg-white border border-slate-200 p-1.5 rounded text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                  <button type="submit" className="px-2.5 py-1.5 bg-slate-900 text-white rounded text-xs font-bold hover:bg-slate-800 transition-colors">
+                    Tambah
+                  </button>
+                </form>
+              </div>
+
+              {/* Manage Projects */}
+              <div>
+                <h5 className="text-[10px] uppercase text-slate-500 font-bold mb-2">Daftar Lokasi Proyek</h5>
+                <ul className="space-y-2 mb-3 max-h-32 overflow-y-auto">
+                  {availableProjects.map(p => (
+                    <li key={p} className="flex items-center justify-between bg-white px-2 py-1.5 rounded border border-slate-100 text-xs font-semibold text-slate-700">
+                      {p}
+                      <button onClick={() => handleRemoveProject(p)} className="text-slate-400 hover:text-rose-600 transition-colors">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                  {availableProjects.length === 0 && (
+                    <li className="text-[10px] text-slate-400 text-center py-2">Belum ada project</li>
+                  )}
+                </ul>
+                <form onSubmit={handleAddProject} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newProjectInput}
+                    onChange={(e) => setNewProjectInput(e.target.value)}
+                    placeholder="Tambah Project Baru..."
+                    className="flex-1 bg-white border border-slate-200 p-1.5 rounded text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                  <button type="submit" className="px-2.5 py-1.5 bg-slate-900 text-white rounded text-xs font-bold hover:bg-slate-800 transition-colors">
+                    Tambah
+                  </button>
+                </form>
+              </div>
+            </div>
+            
+            <div className="flex justify-end pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowSettings(false)}
+                className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition-colors font-bold text-xs"
+              >
+                Tutup Referensi
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Add Manpower form */}
+        {showAddForm && (
+          <form onSubmit={handleAddManpower} className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 space-y-3 text-xs font-semibold">
+            <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-2 mb-2">Form Input Manpower & Financial Base</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 mb-1">Nama Lengkap</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Contoh: Roni Setiawan"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 mb-1">Jabatan / Role</label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value)}
+                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                >
+                  <option value="" disabled>Pilih Role</option>
+                  {availableRoles.map(r => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 mb-1">Lokasi Kerja Proyek</label>
+                <select
+                  value={newProject}
+                  onChange={(e) => setNewProject(e.target.value)}
+                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                >
+                  <option value="" disabled>Pilih Proyek</option>
+                  {availableProjects.map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 mb-1">Gaji Pokok (IDR)</label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  value={newBasicSalary}
+                  onChange={(e) => setNewBasicSalary(e.target.value)}
+                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 mb-1">Tunjangan (IDR)</label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  value={newAllowance}
+                  onChange={(e) => setNewAllowance(e.target.value)}
+                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 mb-1">Rate Lembur / Jam (IDR)</label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  value={newOvertimeRate}
+                  onChange={(e) => setNewOvertimeRate(e.target.value)}
+                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end space-x-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition-colors font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-bold"
+              >
+                Simpan Database
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Master Data Table */}
+        <div className="overflow-x-auto border border-slate-100 rounded-xl">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-4">Karyawan (ID)</th>
+                <th className="py-3 px-4">Role & Proyek</th>
+                <th className="py-3 px-4 text-right">Gaji Pokok</th>
+                <th className="py-3 px-4 text-right">Rate Lembur / Jam</th>
+                <th className="py-3 px-4 text-center">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="text-xs font-medium divide-y divide-slate-100">
+              {filteredList.map((m) => {
+                const isEditing = editingId === m.id;
+
+                return (
+                  <tr key={m.id} className={cn("hover:bg-slate-50/50 transition-colors", isEditing && "bg-blue-50/20")}>
+                    <td className="py-3 px-4">
+                      <div className="font-bold text-slate-800">{m.name}</div>
+                      <span className="text-[9px] font-mono font-semibold text-slate-400">{m.id}</span>
+                    </td>
+                    <td className="py-3 px-4">
+                      {isEditing ? (
+                        <div className="space-y-1">
+                          <select
+                            value={editForm.role}
+                            onChange={(e) => setEditForm(prev => ({ ...prev, role: e.target.value }))}
+                            className="bg-white border border-slate-200 text-xs p-1 rounded font-bold focus:outline-none"
+                          >
+                            <option value="" disabled>Pilih Role</option>
+                            {availableRoles.map(r => (
+                              <option key={r} value={r}>{r}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={editForm.project}
+                            onChange={(e) => setEditForm(prev => ({ ...prev, project: e.target.value }))}
+                            className="bg-white border border-slate-200 text-[10px] p-1 rounded font-semibold focus:outline-none block w-full mt-1"
+                          >
+                            <option value="" disabled>Pilih Proyek</option>
+                            {availableProjects.map(p => (
+                              <option key={p} value={p}>{p}</option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <span className="text-slate-700 block font-semibold">{m.role}</span>
+                          <span className="text-[10px] text-slate-400 block font-bold uppercase">{m.project}</span>
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          value={editForm.basicSalary}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, basicSalary: parseInt(e.target.value) || 0 }))}
+                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs"
+                        />
+                      ) : (
+                        <span className="font-bold text-slate-800 font-mono">{formatIDR(m.basicSalary || 0)}</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono">
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          value={editForm.allowance}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, allowance: parseInt(e.target.value) || 0 }))}
+                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs"
+                        />
+                      ) : (
+                        <span className="text-slate-600">{formatIDR(m.allowance || 0)}</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-blue-600">
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          value={editForm.overtimeRate}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, overtimeRate: parseInt(e.target.value) || 0 }))}
+                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs text-blue-600"
+                        />
+                      ) : (
+                        <span>{formatIDR(m.overtimeRate || 0)}</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-center">
+                      {isEditing ? (
+                        <div className="flex items-center justify-center space-x-1">
+                          <button
+                            onClick={() => handleSaveEdit(m.id)}
+                            className="p-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded transition-colors"
+                            title="Simpan Perubahan"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={handleCancelEdit}
+                            className="p-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded transition-colors"
+                            title="Batal"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-center space-x-1">
+                          <button
+                            onClick={() => handleStartEdit(m)}
+                            className="p-1 hover:bg-blue-50 text-slate-500 hover:text-blue-600 rounded transition-colors"
+                            title="Edit Data Keuangan"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDelete(m.id, m.name)}
+                            className="p-1 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded transition-colors"
+                            title="Hapus Karyawan"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Footer info */}
+        <div className="flex items-center justify-between mt-4 text-[11px] text-slate-400 font-mono font-medium">
+          <span>Menampilkan {filteredList.length} dari {manpowerList.length} karyawan</span>
+          <span>Database Terkoneksi</span>
+        </div>
+      </Card>
+    </div>
+  );
+}

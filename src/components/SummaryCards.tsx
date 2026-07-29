@@ -1,0 +1,64 @@
+import React, { useState } from 'react';
+import { 
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
+  PieChart, Pie, Cell, LineChart, Line
+} from 'recharts';
+import { 
+  Users, CalendarDays, Briefcase, TrendingUp, TrendingDown, Minus, 
+  CheckCircle2, AlertCircle, XCircle, FileText, Activity, ShieldCheck,
+  Search, Download, Upload, FileSpreadsheet, Plus, Trash2, Filter,
+  ArrowLeft, Calendar, UserPlus, Info, Award, AlertTriangle, BarChart3, ChevronDown, ChevronUp
+} from 'lucide-react';
+import { Card, CardTitle } from './Card';
+import { 
+  mockAbsensi, mockInsurance, mockInvoices, mockKpi, 
+  mockRecruitment, mockSalary, mockManpower
+} from '../data';
+import { useAppContext } from '../store';
+import { cn } from '../lib/utils';
+import { Role, Manpower } from '../types';
+
+export function SummaryCards({ role, onNavigate }: { role: Role; onNavigate?: () => void }) {
+  const { manpowerList, attendanceHistory } = useAppContext();
+  
+  if (role === 'Manpower / Staff') return null;
+
+  const totalManpower = manpowerList.length;
+  let activeMandays = 0;
+  attendanceHistory.forEach(day => {
+    day.records.forEach(r => {
+      if (r.status === 'Hadir' || r.status === 'Dinas Luar') {
+        activeMandays++;
+      }
+    });
+  });
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <Card 
+      onClick={onNavigate}
+      className="p-4 rounded-xl cursor-pointer transition-all hover:shadow-md hover:border-blue-300 active:scale-[0.98] active:bg-slate-100">
+        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Total Manpower</p>
+        <h2 className="text-2xl font-bold text-slate-900">{totalManpower.toLocaleString()}</h2>
+        <p className="text-[11px] text-emerald-600 font-medium mt-1">Sesuai Base Data</p>
+      </Card>
+      
+      <Card className="p-4 rounded-xl">
+        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Active Mandays</p>
+        <h2 className="text-2xl font-bold text-slate-900">{activeMandays.toLocaleString()}</h2>
+        <p className="text-[11px] text-slate-500 font-medium mt-1">Berdasarkan Histori Absensi</p>
+      </Card>
+      
+      <Card className="p-4 rounded-xl border-l-4 border-l-blue-500">
+        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Project Management Fee</p>
+        <h2 className="text-2xl font-bold text-blue-600">$124,500</h2>
+        <p className="text-[11px] text-slate-400 font-medium mt-1">Fixed 5.0% Calculation</p>
+      </Card>
+    </div>
+  );
+}
+
+type DailyAttendance = {
+  date: string;
+  records: Manpower[];
+};

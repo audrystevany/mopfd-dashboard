@@ -1,0 +1,10 @@
+export { SummaryCards } from './SummaryCards';
+export { AttendanceWidget } from './AttendanceWidget';
+export { KpiLeaderboardWidget } from './KpiLeaderboardWidget';
+export { SalaryWidget } from './SalaryWidget';
+export { FeeCalculatorWidget } from './FeeCalculatorWidget';
+export { InsuranceWidget } from './InsuranceWidget';
+export { InvoiceWidget } from './InvoiceWidget';
+export { OrgChartWidget } from './OrgChartWidget';
+export { RecruitmentWidget } from './RecruitmentWidget';
+export { MandaysRecapWidget } from './MandaysRecapWidget';
