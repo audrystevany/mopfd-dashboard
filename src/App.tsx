@@ -19,8 +19,8 @@ import { ProjectModuleWidget } from './components/ProjectModuleWidget';
 import { PaklaringWidget } from './components/PaklaringWidget';
 import  DatabaseKaryawanWidget  from './components/DatabaseKaryawanWidget';
 import { GajiHarianWidget } from './components/GajiHarianWidget';
-import { MandaysPayrollWidget } from './components/MandaysPayrollWidget';
-import { FitToWorkWidget } from './components/FitToWorkWidget';
+import { MandaysPayrollWidget } from './components/ManDaysPayrollWidget';
+import { FitToWorkWidget } from './components/FittoWorkWidget';
 import { cn } from './lib/utils';
 import { AppProvider, useAppContext } from './store';
 
