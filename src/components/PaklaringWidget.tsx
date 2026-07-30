@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { Plus, ArrowLeft, Search, FileText } from "lucide-react";
 import { Role } from "../types";
+import { Card, CardTitle } from "./Card";
 import axios from "axios";
 import html2canvas from "html2canvas-pro";
 import jsPDF from "jspdf";
@@ -64,6 +65,8 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [paklaring, setPaklaring] = useState<Paklaring[]>([]);
   const [search, setSearch] = useState("");
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
   const [selected, setSelected] = useState<Employee | null>(null);
 
   const [nomorSurat, setNomorSurat] = useState("");
@@ -123,12 +126,15 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   }, []);
 
   const filteredData = useMemo(() => {
-    return paklaring.filter(
-      (p) =>
+    return paklaring.filter((p) => {
+      const matchesSearch =
         p.nama.toLowerCase().includes(search.toLowerCase()) ||
-        p.nomorSurat.toLowerCase().includes(search.toLowerCase())
-    );
-  }, [paklaring, search]);
+        p.nomorSurat.toLowerCase().includes(search.toLowerCase());
+      const matchesStart = !filterStartDate || p.tanggal >= filterStartDate;
+      const matchesEnd = !filterEndDate || p.tanggal <= filterEndDate;
+      return matchesSearch && matchesStart && matchesEnd;
+    });
+  }, [paklaring, search, filterStartDate, filterEndDate]);
 
   const pilihKaryawan = (id: number) => {
     const emp = employees.find((e) => e.id === id);
@@ -502,54 +508,84 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
 
   if (!showForm) {
     return (
-      <div className="space-y-6">
-        <div className="flex justify-between items-center">
+      <Card>
+        <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-800">Paklaring</h1>
-            <p className="text-slate-500">
-              Kelola seluruh surat pengalaman kerja karyawan.
-            </p>
+            <CardTitle className="mb-0">Paklaring</CardTitle>
+            <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Surat Pengalaman Kerja Karyawan</span>
           </div>
           <button
             onClick={() => setShowForm(true)}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 rounded-xl flex items-center gap-2"
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
           >
-            <Plus size={18} />
+            <Plus className="w-3.5 h-3.5" />
             Buat Paklaring
           </button>
         </div>
 
-        <div className="bg-white rounded-xl shadow border p-5">
-          <div className="relative mb-5">
-            <Search className="absolute left-3 top-3 text-gray-400" size={18} />
+        <div className="flex flex-col sm:flex-row sm:items-end gap-3 mb-4">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input
               placeholder="Cari nama atau nomor surat..."
-              className="w-full border rounded-xl pl-10 p-3"
+              className="pl-9 pr-4 py-1.5 w-full bg-slate-50 border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-medium placeholder:text-slate-400"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
 
-          <table className="w-full">
+          <div className="flex flex-col gap-1">
+            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dari Tanggal</label>
+            <input
+              type="date"
+              value={filterStartDate}
+              max={filterEndDate || undefined}
+              onChange={(e) => setFilterStartDate(e.target.value)}
+              className="bg-slate-50 border border-slate-200 text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-700"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Sampai Tanggal</label>
+            <input
+              type="date"
+              value={filterEndDate}
+              min={filterStartDate || undefined}
+              onChange={(e) => setFilterEndDate(e.target.value)}
+              className="bg-slate-50 border border-slate-200 text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-700"
+            />
+          </div>
+
+          {(filterStartDate || filterEndDate) && (
+            <button
+              onClick={() => { setFilterStartDate(""); setFilterEndDate(""); }}
+              className="text-[10px] font-bold text-slate-400 hover:text-rose-600 transition-colors underline underline-offset-2 pb-2"
+            >
+              Reset Filter Tanggal
+            </button>
+          )}
+        </div>
+
+        <div className="overflow-x-auto border border-slate-100 rounded-xl">
+          <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b">
-                <th className="text-left py-3">Nomor Surat</th>
-                <th className="text-left">Nama</th>
-                <th className="text-left">Jabatan</th>
-                <th className="text-left">Tanggal</th>
-                <th></th>
+              <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-4">Nomor Surat</th>
+                <th className="py-3 px-4">Nama</th>
+                <th className="py-3 px-4">Jabatan</th>
+                <th className="py-3 px-4">Tanggal</th>
+                <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="text-xs font-medium divide-y divide-slate-100">
               {filteredData.map((item) => (
-                <tr key={item.id} className="border-b hover:bg-slate-50">
-                  <td className="py-4">{item.nomorSurat}</td>
-                  <td>{item.nama}</td>
-                  <td>{item.jabatan}</td>
-                  <td>{item.tanggal}</td>
-                  <td className="text-right">
-                    <button className="text-blue-600 hover:text-blue-800">
-                      <FileText size={18} />
+                <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                  <td className="py-3 px-4 font-mono font-bold text-slate-400 text-[10px]">{item.nomorSurat}</td>
+                  <td className="py-3 px-4 font-bold text-slate-800">{item.nama}</td>
+                  <td className="py-3 px-4 text-slate-600">{item.jabatan}</td>
+                  <td className="py-3 px-4 text-slate-600">{item.tanggal}</td>
+                  <td className="py-3 px-4 text-right">
+                    <button className="p-1 hover:bg-blue-50 text-slate-500 hover:text-blue-600 rounded transition-colors" title="Lihat Surat">
+                      <FileText className="w-3.5 h-3.5" />
                     </button>
                   </td>
                 </tr>
@@ -557,15 +593,20 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
 
               {filteredData.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="text-center py-10 text-slate-500">
-                    Belum ada data paklaring.
+                  <td colSpan={5} className="py-10 text-center text-slate-400 text-xs font-medium">
+                    {paklaring.length === 0 ? 'Belum ada data paklaring.' : 'Tidak ada surat yang cocok dengan pencarian/filter tanggal.'}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-      </div>
+
+        <div className="flex items-center justify-between mt-4 text-[11px] text-slate-400 font-mono font-medium">
+          <span>Menampilkan {filteredData.length} dari {paklaring.length} surat</span>
+          <span>Database Terkoneksi</span>
+        </div>
+      </Card>
     );
   }
 
@@ -574,48 +615,51 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       <div className="flex items-center gap-3">
         <button
           onClick={() => setShowForm(false)}
-          className="border rounded-lg p-2 hover:bg-slate-100"
+          className="p-1.5 border border-slate-200 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
         >
-          <ArrowLeft size={11} />
+          <ArrowLeft className="w-4 h-4" />
         </button>
-        <h2 className="text-2xl font-bold">Buat Paklaring</h2>
+        <div>
+          <h2 className="text-sm font-bold text-slate-800">Buat Paklaring</h2>
+          <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Surat Pengalaman Kerja Baru</span>
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* FORM */}
-        <div className="bg-white rounded-xl shadow border p-6">
-          <div className="space-y-5">
+        <Card>
+          <div className="space-y-4">
             <div>
-              <label className="font-medium">Nomor Surat</label>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Nomor Surat</label>
               <input
-                className="w-full border rounded-lg p-2 mt-1"
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 value={nomorSurat}
                 onChange={(e) => setNomorSurat(e.target.value)}
               />
             </div>
 
             <div>
-              <label className="font-medium">Nama PT</label>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Nama PT</label>
               <input
-                className="w-full border rounded-lg p-2 mt-1"
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 value={namaPT}
                 onChange={(e) => setNamaPT(e.target.value)}
               />
             </div>
 
             <div>
-              <label className="font-medium">Kota</label>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Kota</label>
               <input
-                className="w-full border rounded-lg p-2 mt-1"
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 value={kota}
                 onChange={(e) => setKota(e.target.value)}
               />
             </div>
 
             <div>
-              <label className="font-medium">Pilih Karyawan</label>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pilih Karyawan</label>
               <select
-                className="w-full border rounded-lg p-2 mt-1"
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
                 onChange={(e) => pilihKaryawan(Number(e.target.value))}
               >
                 <option value="">Pilih...</option>
@@ -628,32 +672,34 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
             </div>
 
             {selected && (
-              <div className="rounded-lg bg-slate-100 p-4">
-                <div>
-                  <b>NIK :</b> {selected.nik}
+              <div className="rounded-lg bg-slate-50 border border-slate-100 p-3 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider">NIK</span>
+                  <span className="font-mono font-bold text-slate-700">{selected.nik}</span>
                 </div>
-                <div>
-                  <b>Jabatan :</b> {selected.jabatan}
+                <div className="flex justify-between">
+                  <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider">Jabatan</span>
+                  <span className="font-bold text-slate-700">{selected.jabatan}</span>
                 </div>
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label>Tanggal Mulai</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tanggal Mulai</label>
                 <input
                   type="date"
-                  className="w-full border rounded-lg p-2 mt-1"
+                  className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   value={tanggalMulai}
                   onChange={(e) => setTanggalMulai(e.target.value)}
                 />
               </div>
 
               <div>
-                <label>Tanggal Selesai</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tanggal Selesai</label>
                 <input
                   type="date"
-                  className="w-full border rounded-lg p-2 mt-1"
+                  className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   value={tanggalSelesai}
                   onChange={(e) => setTanggalSelesai(e.target.value)}
                 />
@@ -661,47 +707,47 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
             </div>
 
             <div>
-              <label className="font-medium">Nama Penandatangan</label>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Nama Penandatangan</label>
               <input
-                className="w-full border rounded-lg p-2 mt-1"
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 value={namaTTD}
                 onChange={(e) => setNamaTTD(e.target.value)}
               />
             </div>
 
             <div>
-              <label className="font-medium">Jabatan Penandatangan</label>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Jabatan Penandatangan</label>
               <input
-                className="w-full border rounded-lg p-2 mt-1"
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 value={jabatanTTD}
                 onChange={(e) => setJabatanTTD(e.target.value)}
               />
             </div>
 
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
               <button
                 onClick={simpanPaklaring}
-                className="bg-green-600 text-white px-4 py-2 rounded-lg"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm"
               >
                 Simpan
               </button>
 
               <button
                 onClick={downloadWord}
-                className="bg-blue-600 text-white px-4 py-2 rounded-lg"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm"
               >
                 Download Word
               </button>
 
               <button
                 onClick={downloadPDF}
-                className="bg-red-600 text-white px-4 py-2 rounded-lg"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm"
               >
                 Download PDF
               </button>
             </div>
           </div>
-        </div>
+        </Card>
 
         {/* PREVIEW */}
         <div className="flex justify-center bg-slate-200 rounded-xl p-8 overflow-auto">

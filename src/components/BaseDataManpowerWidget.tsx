@@ -107,6 +107,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [assignBasicSalary, setAssignBasicSalary] = useState("4500000");
   const [assignOvertimeRate, setAssignOvertimeRate] = useState("30000");
+  const [assignRole, setAssignRole] = useState("");
+  const [assignProject, setAssignProject] = useState("");
 
   // Karyawan yang sudah ada di Database Karyawan TAPI belum punya record payroll
   const unassignedEmployees = useMemo(
@@ -122,11 +124,21 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
 
   const selectedEmployee = employees.find((e) => e.id === selectedEmployeeId) || null;
 
+  useEffect(() => {
+    if (selectedEmployee) {
+      setAssignRole(selectedEmployee.role || availableRoles[0] || "");
+      setAssignProject(selectedEmployee.project || availableProjects[0] || "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEmployeeId]);
+
   const resetAssignForm = () => {
     setEmployeeSearchQuery("");
     setSelectedEmployeeId(null);
     setAssignBasicSalary("4500000");
     setAssignOvertimeRate("30000");
+    setAssignRole(availableRoles[0] || "");
+    setAssignProject(availableProjects[0] || "");
   };
 
   const triggerNotification = (text: string, type: 'success' | 'error' = 'success') => {
@@ -235,17 +247,27 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       triggerNotification("Pilih karyawan dari Database Karyawan terlebih dahulu!", "error");
       return;
     }
+    if (!assignRole || !assignProject) {
+      triggerNotification("Pilih Jabatan dan Proyek terlebih dahulu!", "error");
+      return;
+    }
 
     const newItem: Manpower = {
       id: selectedEmployee.id,
       name: selectedEmployee.fullName,
-      role: selectedEmployee.role,
-      project: selectedEmployee.project,
+      role: assignRole,
+      project: assignProject,
       status: 'Hadir',
       overtimeHours: 0,
       basicSalary: parseInt(assignBasicSalary) || 0,
       overtimeRate: parseInt(assignOvertimeRate) || 0
     };
+
+    // Jabatan & Proyek adalah data employment -> sinkronkan balik ke master
+    // Database Karyawan (employees) juga, supaya kedua tabel tetap konsisten.
+    setEmployees((prev) => prev.map((emp) => (
+      emp.id === selectedEmployee.id ? { ...emp, role: assignRole, project: assignProject } : emp
+    )));
 
     fetch("http://localhost:3000/api/manpower", {
       method: "POST",
@@ -569,7 +591,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                       >
                         <span>
                           <span className="font-bold text-slate-800 block">{emp.fullName}</span>
-                          <span className="text-[10px] text-slate-400">{emp.id} · {emp.role} · {emp.project}</span>
+                          <span className="text-[10px] text-slate-400">{emp.id} · {emp.nik}</span>
                         </span>
                         <Plus className="w-3.5 h-3.5 text-blue-600" />
                       </button>
@@ -590,7 +612,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                   <div>
                     <span className="font-bold text-slate-800 block">{selectedEmployee.fullName}</span>
                     <span className="text-[10px] text-slate-500">
-                      {selectedEmployee.id} · {selectedEmployee.role} · {selectedEmployee.project}
+                      {selectedEmployee.id} · {selectedEmployee.nik}
                     </span>
                   </div>
                   <button
@@ -601,6 +623,31 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                   >
                     <X className="w-4 h-4" />
                   </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Jabatan</label>
+                    <select
+                      required
+                      value={assignRole}
+                      onChange={(e) => setAssignRole(e.target.value)}
+                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold cursor-pointer"
+                    >
+                      {availableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Proyek</label>
+                    <select
+                      required
+                      value={assignProject}
+                      onChange={(e) => setAssignProject(e.target.value)}
+                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold cursor-pointer"
+                    >
+                      {availableProjects.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">

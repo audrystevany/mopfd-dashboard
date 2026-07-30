@@ -38,7 +38,7 @@ export function WarningLetterWidget({
   // Form State
   const [showAddForm, setShowAddForm] = useState(false);
   const [selectedManpowerId, setSelectedManpowerId] = useState('');
-  const [spType, setSpType] = useState<'SP 1' | 'SP 2' | 'SP 3'>('SP 1');
+  const [spType, setSpType] = useState<'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist'>('SP 1');
   const [issueDate, setIssueDate] = useState(new Date().toISOString().split('T')[0]);
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
@@ -79,7 +79,8 @@ export function WarningLetterWidget({
     const year = dateObj.getFullYear();
     const romanMonth = romanMonths[monthIndex];
     const randNum = Math.floor(100 + Math.random() * 900);
-    const generatedLetterId = `SP-${randNum}/HRD-OP/${romanMonth}/${year}`;
+    const idPrefix = spType === 'Blacklist' ? 'BLK' : 'SP';
+    const generatedLetterId = `${idPrefix}-${randNum}/HRD-OP/${romanMonth}/${year}`;
 
     const newSP: WarningLetter = {
       id: generatedLetterId,
@@ -105,7 +106,11 @@ export function WarningLetterWidget({
     setReason('');
     setNotes('');
     
-    triggerNotification(`Surat Peringatan ${spType} berhasil diterbitkan untuk ${manpower.name}!`);
+    triggerNotification(
+      spType === 'Blacklist'
+        ? `${manpower.name} berhasil ditetapkan sebagai Blacklist!`
+        : `Surat Peringatan ${spType} berhasil diterbitkan untuk ${manpower.name}!`
+    );
   };
 
   const handleUpdateStatus = (id: string, nextStatus: 'Aktif' | 'Selesai' | 'Batal') => {
@@ -143,6 +148,7 @@ export function WarningLetterWidget({
     const activeCount = warningLetters.filter(l => l.status === 'Aktif').length;
     const sp1Count = warningLetters.filter(l => l.status === 'Aktif' && l.type === 'SP 1').length;
     const sp2sp3Count = warningLetters.filter(l => l.status === 'Aktif' && (l.type === 'SP 2' || l.type === 'SP 3')).length;
+    const blacklistCount = warningLetters.filter(l => l.status === 'Aktif' && l.type === 'Blacklist').length;
 
     return (
       <Card className="col-span-1 md:col-span-2 flex flex-col justify-between">
@@ -165,7 +171,7 @@ export function WarningLetterWidget({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">SP Aktif</p>
               <h3 className="text-lg font-bold text-rose-600">{activeCount}</h3>
@@ -177,6 +183,10 @@ export function WarningLetterWidget({
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">SP 2 & SP 3</p>
               <h3 className="text-lg font-bold text-red-600">{sp2sp3Count}</h3>
+            </div>
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Blacklist</p>
+              <h3 className="text-lg font-bold text-slate-900">{blacklistCount}</h3>
             </div>
           </div>
 
@@ -194,7 +204,8 @@ export function WarningLetterWidget({
                       "text-[9px] px-1.5 py-0.5 rounded font-bold uppercase",
                       letter.type === 'SP 1' ? "bg-amber-100 text-amber-700" :
                       letter.type === 'SP 2' ? "bg-orange-100 text-orange-700" :
-                      "bg-rose-100 text-rose-700"
+                      letter.type === 'SP 3' ? "bg-rose-100 text-rose-700" :
+                      "bg-slate-900 text-white"
                     )}>
                       {letter.type}
                     </span>
@@ -295,12 +306,13 @@ export function WarningLetterWidget({
                 <select 
                   required
                   value={spType}
-                  onChange={(e) => setSpType(e.target.value as 'SP 1' | 'SP 2' | 'SP 3')}
+                  onChange={(e) => setSpType(e.target.value as 'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist')}
                   className="w-full bg-white border border-slate-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-700 cursor-pointer"
                 >
                   <option value="SP 1">SP 1 (Surat Peringatan Pertama - Berlaku 6 Bulan)</option>
                   <option value="SP 2">SP 2 (Surat Peringatan Kedua - Berlaku 6 Bulan)</option>
                   <option value="SP 3">SP 3 (Surat Peringatan Terakhir / Peninjauan Pemutusan Hubungan Kerja)</option>
+                  <option value="Blacklist">Blacklist (Pemutusan Permanen - Tidak Dapat Dipekerjakan Kembali)</option>
                 </select>
               </div>
 
@@ -403,6 +415,7 @@ export function WarningLetterWidget({
                 <option value="SP 1">SP 1</option>
                 <option value="SP 2">SP 2</option>
                 <option value="SP 3">SP 3</option>
+                <option value="Blacklist">Blacklist</option>
               </select>
             </div>
 
@@ -484,7 +497,8 @@ export function WarningLetterWidget({
                         "text-[10px] px-2 py-0.5 rounded font-bold uppercase",
                         letter.type === 'SP 1' ? "bg-amber-100 text-amber-700 border border-amber-200" :
                         letter.type === 'SP 2' ? "bg-orange-100 text-orange-700 border border-orange-200" :
-                        "bg-rose-100 text-rose-700 border border-rose-200"
+                        letter.type === 'SP 3' ? "bg-rose-100 text-rose-700 border border-rose-200" :
+                        "bg-slate-900 text-white border border-slate-900"
                       )}>
                         {letter.type}
                       </span>
@@ -648,7 +662,8 @@ export function WarningLetterWidget({
                   <h3 className="text-md font-bold text-slate-900 underline tracking-wider uppercase">
                     {selectedLetter.type === 'SP 1' ? 'SURAT PERINGATAN KESATU (SP-1)' :
                      selectedLetter.type === 'SP 2' ? 'SURAT PERINGATAN KEDUA (SP-2)' :
-                     'SURAT PERINGATAN KETIGA / TERAKHIR (SP-3)'}
+                     selectedLetter.type === 'SP 3' ? 'SURAT PERINGATAN KETIGA / TERAKHIR (SP-3)' :
+                     'SURAT PENETAPAN BLACKLIST (PEMUTUSAN HUBUNGAN KERJA PERMANEN)'}
                   </h3>
                   <p className="text-xs font-mono text-slate-600 mt-1">Nomor: {selectedLetter.id}</p>
                 </div>
@@ -710,7 +725,11 @@ export function WarningLetterWidget({
                     <li>Menunjukkan perubahan sikap kerja yang signifikan dalam masa pemantauan.</li>
                   </ul>
                   <p className="text-[11px] text-slate-500 mt-2 italic">
-                    * Catatan: Surat Peringatan ini memiliki masa berlaku selama 6 (enam) bulan terhitung sejak tanggal diterbitkannya surat ini. Apabila di kemudian hari karyawan bersangkutan melakukan pelanggaran serupa atau jenis pelanggaran lainnya selama masa berlaku surat peringatan ini masih aktif, perusahaan akan langsung menjatuhkan sanksi yang lebih berat berupa {selectedLetter.type === 'SP 1' ? 'SP-2' : selectedLetter.type === 'SP 2' ? 'SP-3' : 'Pemutusan Hubungan Kerja (PHK)'}.
+                    {selectedLetter.type === 'Blacklist' ? (
+                      <>* Catatan: Penetapan Blacklist ini bersifat permanen. Karyawan yang bersangkutan tidak dapat dipekerjakan kembali di lingkungan perusahaan maupun jaringan mitra kerja PT Multi Outsourcing Professional dalam bentuk apa pun.</>
+                    ) : (
+                      <>* Catatan: Surat Peringatan ini memiliki masa berlaku selama 6 (enam) bulan terhitung sejak tanggal diterbitkannya surat ini. Apabila di kemudian hari karyawan bersangkutan melakukan pelanggaran serupa atau jenis pelanggaran lainnya selama masa berlaku surat peringatan ini masih aktif, perusahaan akan langsung menjatuhkan sanksi yang lebih berat berupa {selectedLetter.type === 'SP 1' ? 'SP-2' : selectedLetter.type === 'SP 2' ? 'SP-3' : 'Pemutusan Hubungan Kerja (PHK) / Blacklist'}.</>
+                    )}
                   </p>
                 </div>
 

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { Manpower, Employee, KpiData, WarningLetter } from './types';
-import { mockManpower, mockKpi } from './data';
+import { Manpower, Employee, KpiData, WarningLetter, InsuranceData, InvoiceData } from './types';
+import { mockManpower, mockKpi, mockInsurance, mockInvoices } from './data';
 
 export type DailyAttendance = {
   date: string;
@@ -91,6 +91,10 @@ interface AppContextType {
   setKpiList: React.Dispatch<React.SetStateAction<KpiData[]>>;
   warningLetters: WarningLetter[];
   setWarningLetters: React.Dispatch<React.SetStateAction<WarningLetter[]>>;
+  insuranceList: InsuranceData[];
+  setInsuranceList: React.Dispatch<React.SetStateAction<InsuranceData[]>>;
+  invoiceList: InvoiceData[];
+  setInvoiceList: React.Dispatch<React.SetStateAction<InvoiceData[]>>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -101,6 +105,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [attendanceHistory, setAttendanceHistory] = useState<DailyAttendance[]>([]);
   const [kpiList, setKpiList] = useState<KpiData[]>(mockKpi);
   const [warningLetters, setWarningLetters] = useState<WarningLetter[]>(mockWarningLetters);
+  const [insuranceList, setInsuranceList] = useState<InsuranceData[]>(mockInsurance);
+  const [invoiceList, setInvoiceList] = useState<InvoiceData[]>(mockInvoices);
 
   return (
     <AppContext.Provider value={{ 
@@ -113,7 +119,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       kpiList, 
       setKpiList,
       warningLetters,
-      setWarningLetters
+      setWarningLetters,
+      insuranceList,
+      setInsuranceList,
+      invoiceList,
+      setInvoiceList
     }}>
       {children}
     </AppContext.Provider>

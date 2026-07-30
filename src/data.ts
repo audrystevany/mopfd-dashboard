@@ -25,9 +25,16 @@ export const mockSalary: SalaryData[] = [
 ];
 
 export const mockInsurance: InsuranceData[] = [
-  { status: 'Aktif', count: 920 },
-  { status: 'Masa Tenggang', count: 50 },
-  { status: 'Tidak Aktif', count: 30 },
+  { manpowerId: 'MP-001', manpowerName: 'Ahmad Subarjo', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: '2026-07-15' },
+  { manpowerId: 'MP-002', manpowerName: 'Bambang Tri', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Masa Tenggang', lastChecked: '2026-07-10' },
+  { manpowerId: 'MP-003', manpowerName: 'Cahyo Utomo', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: '2026-07-18' },
+  { manpowerId: 'MP-004', manpowerName: 'Dedi Kurniawan', bpjsKetenagakerjaan: 'Tidak Aktif', bpjsKesehatan: 'Tidak Aktif', lastChecked: '2026-05-02' },
+  { manpowerId: 'MP-005', manpowerName: 'Eko Prasetyo', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: '2026-07-20' },
+  { manpowerId: 'MP-006', manpowerName: 'Farhan Azis', bpjsKetenagakerjaan: 'Masa Tenggang', bpjsKesehatan: 'Aktif', lastChecked: '2026-06-28' },
+  { manpowerId: 'MP-007', manpowerName: 'Gilang Ramadhan', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: '2026-07-22' },
+  { manpowerId: 'MP-008', manpowerName: 'Hendra Wijaya', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: '2026-07-12' },
+  { manpowerId: 'MP-009', manpowerName: 'Indra Hermawan', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Masa Tenggang', lastChecked: '2026-07-05' },
+  { manpowerId: 'MP-010', manpowerName: 'Joko Susilo', bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: '2026-07-19' },
 ];
 
 export const mockInvoices: InvoiceData[] = [
@@ -45,15 +52,14 @@ export const mockRecruitment: RecruitmentData[] = [
 ];
 
 export const mockManpower: Manpower[] = [
-  { id: 'MP-001', name: 'Ahmad Subarjo', role: 'Teknisi Lapangan', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 2, basicSalary: 4500000, allowance: 750000, overtimeRate: 30000 },
-  { id: 'MP-002', name: 'Bambang Tri', role: 'Teknisi Lapangan', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 30000 },
-  { id: 'MP-003', name: 'Cahyo Utomo', role: 'Supervisor', project: 'Project Site Beta', status: 'Cuti', overtimeHours: 0, basicSalary: 6500000, allowance: 1200000, overtimeRate: 45000 },
-  { id: 'MP-004', name: 'Dedi Kurniawan', role: 'Teknisi Lapangan', project: 'Project Site Delta', status: 'Dinas Luar', overtimeHours: 4, basicSalary: 4800000, allowance: 800000, overtimeRate: 32000 },
-  { id: 'MP-005', name: 'Eko Prasetyo', role: 'Safety Officer', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 1, basicSalary: 5500000, allowance: 1000000, overtimeRate: 40000 },
-  { id: 'MP-006', name: 'Farhan Azis', role: 'Teknisi Lapangan', project: 'Project Site Beta', status: 'Sakit/Izin', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 30000 },
-  { id: 'MP-007', name: 'Gilang Ramadhan', role: 'Admin Proyek', project: 'HQ Operations', status: 'Hadir', overtimeHours: 0, basicSalary: 5000000, allowance: 900000, overtimeRate: 35000 },
-  { id: 'MP-008', name: 'Hendra Wijaya', role: 'Teknisi Lapangan', project: 'Project Site Delta', status: 'Hadir', overtimeHours: 3, basicSalary: 4500000, allowance: 750000, overtimeRate: 30000 },
-  { id: 'MP-009', name: 'Indra Hermawan', role: 'Supervisor', project: 'Project Site Alpha', status: 'Hadir', overtimeHours: 2, basicSalary: 6500000, allowance: 1500000, overtimeRate: 45000 },
-  { id: 'MP-010', name: 'Joko Susilo', role: 'Teknisi Lapangan', project: 'Project Site Beta', status: 'Cuti', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 30000 },
+  { id: 'MP-001', name: 'Ahmad Subarjo', role: 'Teknisi Lapangan', project: 'Project Site Alpha', employeeType: 'Bulanan', status: 'Hadir', overtimeHours: 2, basicSalary: 4500000, allowance: 750000, overtimeRate: 30000 },
+  { id: 'MP-002', name: 'Bambang Tri', role: 'Teknisi Lapangan', project: 'Project Site Alpha', employeeType: 'Harian', status: 'Hadir', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 15000, dailyRate: 150000, standbyRate: 75000 },
+  { id: 'MP-003', name: 'Cahyo Utomo', role: 'Supervisor', project: 'Project Site Beta', employeeType: 'Bulanan', status: 'Cuti', overtimeHours: 0, basicSalary: 6500000, allowance: 1200000, overtimeRate: 45000 },
+  { id: 'MP-004', name: 'Dedi Kurniawan', role: 'Teknisi Lapangan', project: 'Project Site Delta', employeeType: 'Harian', status: 'Dinas Luar', overtimeHours: 4, basicSalary: 4800000, allowance: 800000, overtimeRate: 15000, dailyRate: 170000, standbyRate: 75000 },
+  { id: 'MP-005', name: 'Eko Prasetyo', role: 'Safety Officer', project: 'Project Site Alpha', employeeType: 'Bulanan', status: 'Hadir', overtimeHours: 1, basicSalary: 5500000, allowance: 1000000, overtimeRate: 40000 },
+  { id: 'MP-006', name: 'Farhan Azis', role: 'Teknisi Lapangan', project: 'Project Site Beta', employeeType: 'Harian', status: 'Sakit/Izin', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 15000, dailyRate: 150000, standbyRate: 75000 },
+  { id: 'MP-007', name: 'Gilang Ramadhan', role: 'Admin Proyek', project: 'HQ Operations', employeeType: 'Bulanan', status: 'Hadir', overtimeHours: 0, basicSalary: 5000000, allowance: 900000, overtimeRate: 35000 },
+  { id: 'MP-008', name: 'Hendra Wijaya', role: 'Teknisi Lapangan', project: 'Project Site Delta', employeeType: 'Harian', status: 'Hadir', overtimeHours: 3, basicSalary: 4500000, allowance: 750000, overtimeRate: 20000, dailyRate: 200000, standbyRate: 75000 },
+  { id: 'MP-009', name: 'Indra Hermawan', role: 'Supervisor', project: 'Project Site Alpha', employeeType: 'Bulanan', status: 'Hadir', overtimeHours: 2, basicSalary: 6500000, allowance: 1500000, overtimeRate: 45000 },
+  { id: 'MP-010', name: 'Joko Susilo', role: 'Teknisi Lapangan', project: 'Project Site Beta', employeeType: 'Harian', status: 'Cuti', overtimeHours: 0, basicSalary: 4500000, allowance: 500000, overtimeRate: 20000, dailyRate: 200000, standbyRate: 75000 },
 ];
-

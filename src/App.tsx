@@ -18,6 +18,9 @@ import { ExportReportWidget } from './components/ExportReportWidget';
 import { ProjectModuleWidget } from './components/ProjectModuleWidget';
 import { PaklaringWidget } from './components/PaklaringWidget';
 import  DatabaseKaryawanWidget  from './components/DatabaseKaryawanWidget';
+import { GajiHarianWidget } from './components/GajiHarianWidget';
+import { MandaysPayrollWidget } from './components/MandaysPayrollWidget';
+import { FitToWorkWidget } from './components/FitToWorkWidget';
 import { cn } from './lib/utils';
 import { AppProvider, useAppContext } from './store';
 
@@ -87,8 +90,9 @@ export default function App() {
   const [activeWorkspace, setActiveWorkspace] = useState<'overview' | 'operations' | 'finance' | 'governance' | 'export'>('overview');
   
   // Tab states inside workspaces
-  const [operationsTab, setOperationsTab] = useState<'database-karyawan'|'base' | 'attendance' | 'projects' |'paklaring'>('base');
+  const [operationsTab, setOperationsTab] = useState<'database-karyawan'|'base' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work'>('base');
   const [financeTab, setFinanceTab] = useState<'salary' | 'projection' | 'compliance' | 'invoice'>('salary');
+  const [salarySubTab, setSalarySubTab] = useState<'bulanan' | 'harian' | 'mandays-payroll'>('bulanan');
   const [governanceTab, setGovernanceTab] = useState<'chart' | 'rbac'>('chart');
 
   const [rbacSettings, setRbacSettings] = useState<Record<Role, Record<string, boolean>>>(DEFAULT_MODULE_ACCESS);
@@ -534,6 +538,11 @@ export default function App() {
                           setActiveWorkspace('operations');
                           setOperationsTab('database-karyawan')
                         }}
+                        onNavigateMandays={() => {
+                          setActiveWorkspace('operations');
+                          setOperationsTab('projects');
+                          setProjectActiveTab('mandays');
+                        }}
                       />
 
                         {/* Combined Operations vs Finance High-Impact Dashboard Card */}
@@ -717,6 +726,18 @@ export default function App() {
                         </button>
                       )}
 
+                      {hasAccess('m1') && (
+                        <button
+                          onClick={() => setOperationsTab('fit-to-work')}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            operationsTab === 'fit-to-work' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                          🩺 Fit to Work
+                        </button>
+                      )}
+
                     </div>
 
                     {/* Rendering the appropriate component based on selected Tab */}
@@ -776,6 +797,16 @@ export default function App() {
                           'Anda tidak memiliki hak akses untuk modul Paklaring.'
                         )
                       )
+                    )}
+
+                    {operationsTab === 'fit-to-work' && (
+                      <div>
+                        {hasAccess('m1') ? (
+                          <FitToWorkWidget role={role} />
+                        ) : (
+                          renderRbacShield('Fit to Work', 'Anda tidak memiliki hak akses untuk modul Fit to Work.')
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -839,12 +870,50 @@ export default function App() {
                     {financeTab === 'salary' && (
                       <div>
                         {hasAccess('m3') ? (
-                          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm">
-                            <h3 className="text-base font-bold text-slate-800 tracking-tight mb-2">Manajemen Budget & Penggajian (Payroll)</h3>
-                            <p className="text-xs text-slate-500 mb-6">
-                              Halaman ini menampilkan grafik perbandingan pengeluaran upah aktual (termasuk overtime yang terekap otomatis dari absensi harian) vs budget operasional awal yang dialokasikan oleh Direksi.
-                            </p>
-                            <SalaryWidget role={role} />
+                          <div className="space-y-4">
+                            <div className="flex items-center bg-slate-100 rounded-lg p-1 w-fit">
+                              <button
+                                onClick={() => setSalarySubTab('bulanan')}
+                                className={cn(
+                                  "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
+                                  salarySubTab === 'bulanan' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                )}
+                              >
+                                Gaji Bulanan
+                              </button>
+                              <button
+                                onClick={() => setSalarySubTab('harian')}
+                                className={cn(
+                                  "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
+                                  salarySubTab === 'harian' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                )}
+                              >
+                                Gaji Harian & Kasbon
+                              </button>
+                              <button
+                                onClick={() => setSalarySubTab('mandays-payroll')}
+                                className={cn(
+                                  "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
+                                  salarySubTab === 'mandays-payroll' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                )}
+                              >
+                                📊 Rekap Mandays & Payroll
+                              </button>
+                            </div>
+
+                            {salarySubTab === 'bulanan' ? (
+                              <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm">
+                                <h3 className="text-base font-bold text-slate-800 tracking-tight mb-2">Manajemen Budget & Penggajian (Payroll)</h3>
+                                <p className="text-xs text-slate-500 mb-6">
+                                  Halaman ini menampilkan grafik perbandingan pengeluaran upah aktual (termasuk overtime yang terekap otomatis dari absensi harian) vs budget operasional awal yang dialokasikan oleh Direksi.
+                                </p>
+                                <SalaryWidget role={role} />
+                              </div>
+                            ) : salarySubTab === 'harian' ? (
+                              <GajiHarianWidget role={role} />
+                            ) : (
+                              <MandaysPayrollWidget role={role} />
+                            )}
                           </div>
                         ) : (
                           renderRbacShield('Salary Manpower', 'Akses modul penggajian dan pembukuan detail ditutup untuk peran saat ini guna alasan kerahasiaan keuangan.')
@@ -963,4 +1032,3 @@ export default function App() {
     </AppProvider>
   );
 }
-

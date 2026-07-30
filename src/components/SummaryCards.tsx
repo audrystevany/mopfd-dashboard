@@ -18,7 +18,7 @@ import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
 
-export function SummaryCards({ role, onNavigate }: { role: Role; onNavigate?: () => void }) {
+export function SummaryCards({ role, onNavigate, onNavigateMandays }: { role: Role; onNavigate?: () => void; onNavigateMandays?: () => void }) {
   const { manpowerList, attendanceHistory } = useAppContext();
   
   if (role === 'Manpower / Staff') return null;
@@ -43,7 +43,9 @@ export function SummaryCards({ role, onNavigate }: { role: Role; onNavigate?: ()
         <p className="text-[11px] text-emerald-600 font-medium mt-1">Sesuai Base Data</p>
       </Card>
       
-      <Card className="p-4 rounded-xl">
+      <Card 
+      onClick={onNavigateMandays}
+      className="p-4 rounded-xl cursor-pointer transition-all hover:shadow-md hover:border-blue-300 active:scale-[0.98] active:bg-slate-100">
         <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Active Mandays</p>
         <h2 className="text-2xl font-bold text-slate-900">{activeMandays.toLocaleString()}</h2>
         <p className="text-[11px] text-slate-500 font-medium mt-1">Berdasarkan Histori Absensi</p>

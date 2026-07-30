@@ -19,8 +19,11 @@ export interface SalaryData {
 }
 
 export interface InsuranceData {
-  status: string;
-  count: number;
+  manpowerId: string;
+  manpowerName: string;
+  bpjsKetenagakerjaan: 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif';
+  bpjsKesehatan: 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif';
+  lastChecked: string;
 }
 
 export interface InvoiceData {
@@ -41,8 +44,12 @@ export interface Manpower {
   name: string;
   role: string;
   project: string;
-  status: 'Hadir' | 'Cuti' | 'Dinas Luar' | 'Sakit/Izin';
+  employeeType?: 'Harian' | 'Bulanan'; // jenis karyawan: harian (part-time) atau bulanan
+  status: 'Hadir' | 'Cuti' | 'Dinas Luar' | 'Sakit/Izin' | 'Tidak Hadir';
+  shift?: 'Pagi' | 'Siang'; // hanya relevan untuk karyawan harian pada data absensi
   overtimeHours: number;
+  dailyRate?: number;   // rate harian, khusus karyawan Harian (Rp/hari kehadiran)
+  standbyRate?: number; // rate standby harian, khusus karyawan Harian (Rp/hari standby)
   basicSalary?: number;
   overtimeRate?: number;
 }
@@ -54,8 +61,8 @@ export interface Employee {
   birthDate: string;
   phone: string;
   email: string;
-  role: string;
-  project: string;
+  role?: string;
+  project?: string;
   basicSalary?: number;
   overtimeRate?: number;
 }
@@ -66,11 +73,10 @@ export interface WarningLetter {
   manpowerName: string;
   project: string;
   role: string;
-  type: 'SP 1' | 'SP 2' | 'SP 3';
+  type: 'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist';
   dateIssued: string;
   reason: string;
   status: 'Aktif' | 'Selesai' | 'Batal';
   notes?: string;
   authorizedBy: string;
 }
-

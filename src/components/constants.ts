@@ -4,7 +4,8 @@ export const STATUS_COLORS = {
   'Hadir': '#16a34a', // emerald-600
   'Cuti': '#f59e0b', // amber-500
   'Dinas Luar': '#3b82f6', // blue-500
-  'Sakit/Izin': '#ef4444' // red-500
+  'Sakit/Izin': '#ef4444', // red-500
+  'Tidak Hadir': '#e11d48' // rose-600
 };
 
 export interface ProjectRecruitment {

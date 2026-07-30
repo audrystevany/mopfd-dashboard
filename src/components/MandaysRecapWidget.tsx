@@ -7,7 +7,7 @@ import {
   Users, CalendarDays, Briefcase, TrendingUp, TrendingDown, Minus, 
   CheckCircle2, AlertCircle, XCircle, FileText, Activity, ShieldCheck,
   Search, Download, Upload, FileSpreadsheet, Plus, Trash2, Filter,
-  ArrowLeft, Calendar, UserPlus, Info, Award, AlertTriangle, BarChart3, ChevronDown, ChevronUp
+  Calendar, UserPlus, Info, Award, AlertTriangle, BarChart3, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { Card, CardTitle } from './Card';
 import { 
@@ -17,6 +17,7 @@ import {
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
+import { MandaysSiteDetailWidget } from './MandaysSiteDetailWidget';
 
 export function MandaysRecapWidget({ 
   role, 
@@ -71,69 +72,12 @@ export function MandaysRecapWidget({
   const totalMandays = projectStats.reduce((sum, p) => sum + p.mandays, 0);
 
   if (selectedProject) {
-    const projectManpower = manpowerList.filter(m => m.project === selectedProject);
-    
-    const manpowerStats = projectManpower.map(m => {
-      let mandays = 0;
-      attendanceHistory.forEach(day => {
-        const record = day.records.find(r => r.id === m.id);
-        if (record && (record.status === 'Hadir' || record.status === 'Dinas Luar')) {
-          mandays++;
-        }
-      });
-      return {
-        ...m,
-        mandays
-      };
-    }).sort((a, b) => b.mandays - a.mandays);
-
     return (
-      <Card className="col-span-1 md:col-span-2">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4 mb-4 gap-3">
-          <div>
-            {!filterProject && (
-              <button 
-                onClick={() => setSelectedProject(null)}
-                className="flex items-center gap-1 text-[10px] text-slate-500 font-bold hover:text-slate-900 transition-colors mb-2 cursor-pointer"
-              >
-                <ArrowLeft className="w-3 h-3" />
-                Kembali ke Rekapitulasi
-              </button>
-            )}
-            <CardTitle className="mb-0">Detail Mandays - {selectedProject}</CardTitle>
-            <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Mandays per Manpower</span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto border border-slate-100 rounded-xl">
-          <table className="w-full text-left border-collapse">
-            <thead className="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-              <tr className="border-b border-slate-100">
-                <th className="px-4 py-3">Nama Karyawan</th>
-                <th className="px-4 py-3">ID Karyawan</th>
-                <th className="px-4 py-3">Posisi</th>
-                <th className="px-4 py-3 text-center">Total Mandays</th>
-              </tr>
-            </thead>
-            <tbody className="text-xs font-medium divide-y divide-slate-100">
-              {manpowerStats.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="py-10 text-center text-slate-400">Tidak ada data karyawan.</td>
-                </tr>
-              ) : (
-                manpowerStats.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3 text-slate-800 font-bold">{m.name}</td>
-                    <td className="px-4 py-3 text-slate-500 font-mono">{m.id}</td>
-                    <td className="px-4 py-3 text-slate-500">{m.role}</td>
-                    <td className="px-4 py-3 text-center font-bold text-blue-600">{m.mandays.toLocaleString()}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+      <MandaysSiteDetailWidget
+        role={role}
+        projectName={selectedProject}
+        onBack={() => setSelectedProject(null)}
+      />
     );
   }
 
