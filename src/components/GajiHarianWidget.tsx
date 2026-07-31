@@ -10,10 +10,10 @@ import { Role, Manpower } from '../types';
 // ============================================================================
 // Gaji Harian & Kasbon - untuk karyawan Harian (bayaran mingguan berdasarkan
 // Daily Rate x kehadiran, ditambah Overtime & Standby, dikurangi Kasbon).
-// Kehadiran, Shift, & Overtime DITARIK OTOMATIS dari data Absensi Harian
-// (attendanceHistory) - jadi kalau di sini "0 jam overtime", cek dulu apa
-// udah diisi di menu Absensi -> Kelola Absensi.
-// Standby tetap INPUT MANUAL di modul ini (tidak ada datanya di Absensi).
+// Kehadiran, Shift, Overtime, & Standby SEMUA DITARIK OTOMATIS dari data
+// Absensi Harian (attendanceHistory) - jadi kalau di sini "0 hari standby",
+// cek dulu apa udah diisi/dicentang di menu Absensi -> Kelola Absensi.
+// Cuma Kasbon & Rate yang masih diatur di modul ini.
 // ============================================================================
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -27,13 +27,6 @@ const getMonday = (d: Date) => {
   const diff = day === 0 ? -6 : 1 - day;
   return addDays(d, diff);
 };
-
-// Cuma standby yang manual - hadir/shift/overtime ditarik dari attendanceHistory
-interface DayEntry {
-  standby: boolean;
-}
-
-const EMPTY_DAY: DayEntry = { standby: false };
 
 interface KasbonEntry {
   id: string;
@@ -51,8 +44,6 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   const weekKey = toDateStr(weekStart);
   const weekLabel = `${weekDates[0]} s/d ${weekDates[6]}`;
 
-  // key = `${employeeId}|${weekKey}` - cuma nyimpen standby (manual)
-  const [attendanceData, setAttendanceData] = useState<Record<string, Record<string, DayEntry>>>({});
   const [kasbonData, setKasbonData] = useState<Record<string, KasbonEntry[]>>({});
 
   // Rate (Daily/Overtime/Standby) DIKUNCI per minggu begitu minggu itu pertama kali dibuka/dihitung.
@@ -106,24 +97,14 @@ export function GajiHarianWidget({ role }: { role: Role }) {
     }));
   };
 
-  const getDayEntry = (employeeId: string, date: string): DayEntry =>
-    attendanceData[getEntryKey(employeeId)]?.[date] ?? EMPTY_DAY;
-
-  const updateDayEntry = (employeeId: string, date: string, patch: Partial<DayEntry>) => {
-    setAttendanceData((prev) => {
-      const key = getEntryKey(employeeId);
-      const weekData = { ...(prev[key] || {}) };
-      weekData[date] = { ...(weekData[date] || EMPTY_DAY), ...patch };
-      return { ...prev, [key]: weekData };
-    });
-  };
-
-  // Ambil status Hadir, Shift, & jam Overtime dari data Absensi Harian asli (attendanceHistory) - read-only di sini.
-  const getAbsensi = (employeeId: string, date: string): { hadir: boolean; shift: 'Pagi' | 'Siang' | 'Pagi & Siang' | null; overtimeHours: number } => {
+  // Ambil status Hadir, Shift, jam Overtime, & Standby dari data Absensi Harian asli
+  // (attendanceHistory) - semuanya read-only di sini, diisi/diubah lewat menu Absensi.
+  // Standby sekarang salah satu NILAI status (bukan field kecentang terpisah).
+  const getAbsensi = (employeeId: string, date: string): { hadir: boolean; shift: 'Pagi' | 'Siang' | 'Pagi & Siang' | null; overtimeHours: number; standby: boolean } => {
     const day = attendanceHistory.find((h) => h.date === date);
     const record = day?.records.find((r) => r.id === employeeId);
-    if (!record) return { hadir: false, shift: null, overtimeHours: 0 };
-    return { hadir: record.status === 'Hadir', shift: record.shift || null, overtimeHours: record.overtimeHours || 0 };
+    if (!record) return { hadir: false, shift: null, overtimeHours: 0, standby: false };
+    return { hadir: record.status === 'Hadir', shift: record.shift || null, overtimeHours: record.overtimeHours || 0, standby: record.status === 'Standby' };
   };
 
   const getKasbonEntries = (employeeId: string): KasbonEntry[] => kasbonData[getEntryKey(employeeId)] || [];
@@ -141,10 +122,9 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   };
 
   const computeSummary = (m: Manpower) => {
-    const days = weekDates.map((d) => getDayEntry(m.id, d));
     const totalKehadiran = weekDates.filter((d) => getAbsensi(m.id, d).hadir).length;
     const totalJamOvertime = weekDates.reduce((sum, d) => sum + getAbsensi(m.id, d).overtimeHours, 0);
-    const totalStandbyHari = days.filter((d) => d.standby).length;
+    const totalStandbyHari = weekDates.filter((d) => getAbsensi(m.id, d).standby).length;
 
     const rates = getRates(m.id);
     const gajiPokok = totalKehadiran * rates.dailyRate;
@@ -215,7 +195,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
       <Card>
         <div className="mb-4">
           <CardTitle className="mb-0">Rekap Gaji Mingguan</CardTitle>
-          <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Klik "Kelola" untuk isi absensi, overtime, standby & kasbon per orang</span>
+          <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Klik "Kelola" untuk lihat detail absensi & atur rate/kasbon per orang</span>
         </div>
 
         <div className="overflow-x-auto border border-slate-100 rounded-xl">
@@ -345,7 +325,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
               {detailTab === 'absensi' ? (
                 <div className="space-y-2">
                   <span className="text-[10px] text-slate-400 font-medium block">
-                    Kolom "Hadir", "Shift" & "Jam Overtime" ditarik otomatis dari data Absensi Harian (read-only). Kalau kosong/salah, ubah dulu di menu Absensi &rarr; Kelola Absensi.
+                    Kolom "Hadir", "Shift", "Jam Overtime" & "Standby" semuanya ditarik otomatis dari data Absensi Harian (read-only). Kalau kosong/salah, ubah dulu di menu Absensi &rarr; Kelola Absensi.
                   </span>
                   <div className="overflow-x-auto border border-slate-100 rounded-xl">
                     <table className="w-full text-left border-collapse">
@@ -361,7 +341,6 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                       </thead>
                       <tbody className="text-xs font-medium divide-y divide-slate-100">
                         {weekDates.map((date, i) => {
-                          const entry = getDayEntry(detailEmployee.id, date);
                           const absensi = getAbsensi(detailEmployee.id, date);
                           return (
                             <tr key={date} className="hover:bg-slate-50/50 transition-colors">
@@ -389,13 +368,13 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={entry.standby}
-                                  onChange={(e) => updateDayEntry(detailEmployee.id, date, { standby: e.target.checked })}
-                                className="w-4 h-4 accent-amber-600 cursor-pointer"
-                              />
-                            </td>
+                                <span className={cn(
+                                  "px-2 py-0.5 rounded text-[9px] font-bold inline-block",
+                                  absensi.standby ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-400"
+                                )}>
+                                  {absensi.standby ? 'Standby' : '-'}
+                                </span>
+                              </td>
                           </tr>
                         );
                       })}

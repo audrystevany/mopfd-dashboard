@@ -47,10 +47,14 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<{
     overtimeRate: number;
+    allowance: number;
+    standbyRate: number;
     role: string;
     project: string;
   }>({
     overtimeRate: 0,
+    allowance: 0,
+    standbyRate: 0,
     role: "",
     project: ""
   });
@@ -200,6 +204,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [assignBasicSalary, setAssignBasicSalary] = useState("4500000");
   const [assignOvertimeRate, setAssignOvertimeRate] = useState("30000");
+  const [assignAllowance, setAssignAllowance] = useState("500000");
+  const [assignStandbyRate, setAssignStandbyRate] = useState("75000");
   const [assignRole, setAssignRole] = useState("");
   const [assignProject, setAssignProject] = useState("");
 
@@ -230,6 +236,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     setSelectedEmployeeId(null);
     setAssignBasicSalary("4500000");
     setAssignOvertimeRate("30000");
+    setAssignAllowance("500000");
+    setAssignStandbyRate("75000");
     setAssignRole(availableRoles[0] || "");
     setAssignProject(availableProjects[0] || "");
   };
@@ -292,6 +300,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     setEditingId(m.id);
     setEditForm({
       overtimeRate: m.overtimeRate || 0,
+      allowance: m.allowance || 0,
+      standbyRate: m.standbyRate || 0,
       role: emp?.role ?? m.role,
       project: emp?.project ?? m.project
     });
@@ -340,13 +350,15 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     const roleChanged = current && current.role !== editForm.role;
     const today = new Date().toISOString().slice(0, 10);
 
-    // Update record payroll (rate lembur, role, project) - GAJI POKOK tidak lagi
-    // diedit di sini, harus lewat "Ubah Gaji" (Riwayat Gaji) supaya histori tercatat.
+    // Update record payroll (rate lembur, tunjangan, rate standby, role, project) - GAJI
+    // POKOK tidak lagi diedit di sini, harus lewat "Ubah Gaji" (Riwayat Gaji) supaya histori tercatat.
     setManpowerList(prev => prev.map(m => {
       if (m.id === id) {
         return {
           ...m,
           overtimeRate: editForm.overtimeRate,
+          allowance: editForm.allowance,
+          standbyRate: editForm.standbyRate,
           role: editForm.role,
           project: editForm.project
         };
@@ -439,7 +451,9 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       status: 'Hadir',
       overtimeHours: 0,
       basicSalary: parseInt(assignBasicSalary) || 0,
-      overtimeRate: parseInt(assignOvertimeRate) || 0
+      overtimeRate: parseInt(assignOvertimeRate) || 0,
+      allowance: parseInt(assignAllowance) || 0,
+      standbyRate: parseInt(assignStandbyRate) || 0
     };
 
     // Jabatan & Proyek adalah data employment -> sinkronkan balik ke master
@@ -904,6 +918,26 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                       className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Tunjangan (IDR/bulan)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={assignAllowance}
+                      onChange={(e) => setAssignAllowance(e.target.value)}
+                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Rate Standby / Hari (IDR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={assignStandbyRate}
+                      onChange={(e) => setAssignStandbyRate(e.target.value)}
+                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -946,6 +980,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                 <th className="py-3 px-4">Role & Proyek</th>
                 <th className="py-3 px-4 text-right">Gaji Pokok</th>
                 <th className="py-3 px-4 text-right">Rate Lembur / Jam</th>
+                <th className="py-3 px-4 text-right">Tunjangan</th>
+                <th className="py-3 px-4 text-right">Rate Standby</th>
                 <th className="py-3 px-4 text-center">Aksi</th>
               </tr>
             </thead>
@@ -1022,6 +1058,30 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                         <span>{formatIDR(m.overtimeRate || 0)}</span>
                       )}
                     </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-purple-600">
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          value={editForm.allowance}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, allowance: parseInt(e.target.value) || 0 }))}
+                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs text-purple-600"
+                        />
+                      ) : (
+                        <span>{formatIDR(m.allowance || 0)}</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-amber-600">
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          value={editForm.standbyRate}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, standbyRate: parseInt(e.target.value) || 0 }))}
+                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs text-amber-600"
+                        />
+                      ) : (
+                        <span>{formatIDR(m.standbyRate || 0)}</span>
+                      )}
+                    </td>
                     <td className="py-3 px-4 text-center">
                       {isEditing ? (
                         <div className="flex items-center justify-center space-x-1">
@@ -1064,7 +1124,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
               })}
               {filteredList.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="text-center py-8 text-slate-400 text-xs">
+                  <td colSpan={7} className="text-center py-8 text-slate-400 text-xs">
                     Belum ada data payroll. Klik "Atur Gaji" untuk menambahkan dari Database Karyawan.
                   </td>
                 </tr>

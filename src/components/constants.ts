@@ -2,6 +2,7 @@ export const COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#8b5cf6', '#
 
 export const STATUS_COLORS = {
   'Hadir': '#16a34a', // emerald-600
+  'Standby': '#9333ea', // purple-600
   'Cuti': '#f59e0b', // amber-500
   'Dinas Luar': '#3b82f6', // blue-500
   'Sakit/Izin': '#ef4444', // red-500

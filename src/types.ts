@@ -45,12 +45,13 @@ export interface Manpower {
   role: string;
   project: string;
   employeeType?: 'Harian' | 'Bulanan'; // jenis karyawan: harian (part-time) atau bulanan
-  status: 'Hadir' | 'Cuti' | 'Dinas Luar' | 'Sakit/Izin' | 'Tidak Hadir';
+  status: 'Hadir' | 'Standby' | 'Cuti' | 'Dinas Luar' | 'Sakit/Izin' | 'Tidak Hadir';
   shift?: 'Pagi' | 'Siang' | 'Pagi & Siang'; // hanya relevan untuk karyawan harian pada data absensi
   overtimeHours: number;
   dailyRate?: number;   // rate harian, khusus karyawan Harian (Rp/hari kehadiran)
   standbyRate?: number; // rate standby harian, khusus karyawan Harian (Rp/hari standby)
   basicSalary?: number;
+  allowance?: number;   // tunjangan (Rp/bulan)
   overtimeRate?: number;
 }
 

@@ -488,10 +488,28 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     }
   };
 
-  const simpanPaklaring = async () => {
-    try {
-      await axios.post("http://localhost:3001/api/paklaring", {
-        employeeId: selected?.id,
+  const simpanPaklaring = () => {
+    if (!selected || !nomorSurat) {
+      alert("Lengkapi data karyawan dan nomor surat terlebih dahulu.");
+      return;
+    }
+
+    // Simpan ke daftar/draft lokal DULU - ini yang bikin surat langsung muncul di
+    // tabel daftar Paklaring, terlepas dari backend nyala atau tidak.
+    const newEntry: Paklaring = {
+      id: paklaring.length > 0 ? Math.max(...paklaring.map((p) => p.id)) + 1 : 1,
+      nomorSurat,
+      nama: selected.nama,
+      jabatan: selected.jabatan,
+      tanggal: new Date().toISOString().slice(0, 10),
+    };
+    setPaklaring((prev) => [newEntry, ...prev]);
+
+    // Best-effort simpan ke backend juga kalau ada - tapi UI tidak bergantung ke ini,
+    // jadi surat tetap kesimpen di draft meskipun backend belum jalan.
+    axios
+      .post("http://localhost:3001/api/paklaring", {
+        employeeId: selected.id,
         nomorSurat,
         namaPT,
         kota,
@@ -499,11 +517,13 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
         tanggalSelesai,
         namaTTD,
         jabatanTTD,
+      })
+      .catch(() => {
+        // Backend belum jalan - tidak apa-apa, sudah tersimpan di draft lokal.
       });
-      alert("Paklaring berhasil disimpan");
-    } catch (err) {
-      alert("Gagal menyimpan");
-    }
+
+    alert("Paklaring berhasil disimpan ke draft.");
+    setShowForm(false);
   };
 
   if (!showForm) {

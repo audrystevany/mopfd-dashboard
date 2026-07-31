@@ -88,7 +88,7 @@ function shiftPeriod(period: PayrollPeriod, direction: 1 | -1): PayrollPeriod {
 
 const getEmployeeType = (m: Manpower): 'Harian' | 'Bulanan' => m.employeeType ?? 'Bulanan';
 
-const STATUS_OPTIONS: Array<'Hadir' | 'Cuti' | 'Tidak Hadir'> = ['Hadir', 'Cuti', 'Tidak Hadir'];
+const STATUS_OPTIONS: Array<'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir'> = ['Hadir', 'Standby', 'Cuti', 'Tidak Hadir'];
 
 // Opsi jam overtime: 0 (tidak ada), lalu 1, 1.5, 2, 2.5, ... sampai 12
 const OVERTIME_OPTIONS: number[] = [0, ...Array.from({ length: 23 }, (_, i) => 1 + i * 0.5)];
@@ -96,6 +96,7 @@ const OVERTIME_OPTIONS: number[] = [0, ...Array.from({ length: 23 }, (_, i) => 1
 const statusBadgeClass = (status: string) => cn(
   "px-2.5 py-1 rounded text-[10px] font-bold inline-block",
   status === 'Hadir' && "bg-emerald-100 text-emerald-800",
+  status === 'Standby' && "bg-purple-100 text-purple-800",
   status === 'Cuti' && "bg-amber-100 text-amber-800",
   status === 'Tidak Hadir' && "bg-rose-100 text-rose-800",
   (status === 'Dinas Luar') && "bg-blue-100 text-blue-800",
@@ -216,14 +217,37 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         return true;
       });
 
-  const absensiCounts: Record<string, number> = { 'Hadir': 0, 'Cuti': 0, 'Tidak Hadir': 0 };
+  const absensiCounts: Record<string, number> = { 'Hadir': 0, 'Standby': 0, 'Cuti': 0, 'Tidak Hadir': 0 };
   currentRecords.forEach(m => {
     if (absensiCounts[m.status] !== undefined) absensiCounts[m.status]++;
   });
 
   // Upsert: kalau record buat orang ini di tanggal tsb belum ada di history (karena
   // tadinya cuma "virtual" dari roster), otomatis dibuatkan sekalian pas statusnya diubah.
-  const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Cuti' | 'Tidak Hadir') => {
+  const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
+    if (!selectedDate) return;
+    const person = currentRecords.find(m => m.id === id);
+    if (!person) return;
+    // Shift & Overtime cuma relevan kalau lagi Hadir/Standby - reset kalau pindah ke Cuti/Tidak Hadir
+    const isWorking = nextStatus === 'Hadir' || nextStatus === 'Standby';
+    const patch = isWorking ? { status: nextStatus } : { status: nextStatus, shift: undefined, overtimeHours: 0 };
+    setHistory(prev => {
+      const idx = prev.findIndex(h => h.date === selectedDate);
+      if (idx >= 0) {
+        const exists = prev[idx].records.some(m => m.id === id);
+        const records = exists
+          ? prev[idx].records.map(m => m.id === id ? { ...m, ...patch } : m)
+          : [...prev[idx].records, { ...person, ...patch }];
+        const next = [...prev];
+        next[idx] = { ...next[idx], records };
+        return next;
+      }
+      return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
+    });
+    triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`);
+  };
+
+  const handleShiftChange = (id: string, nextShift: 'Pagi' | 'Siang' | 'Pagi & Siang') => {
     if (!selectedDate) return;
     const person = currentRecords.find(m => m.id === id);
     if (!person) return;
@@ -232,15 +256,15 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       if (idx >= 0) {
         const exists = prev[idx].records.some(m => m.id === id);
         const records = exists
-          ? prev[idx].records.map(m => m.id === id ? { ...m, status: nextStatus } : m)
-          : [...prev[idx].records, { ...person, status: nextStatus }];
+          ? prev[idx].records.map(m => m.id === id ? { ...m, shift: nextShift } : m)
+          : [...prev[idx].records, { ...person, shift: nextShift }];
         const next = [...prev];
         next[idx] = { ...next[idx], records };
         return next;
       }
-      return [...prev, { date: selectedDate, records: [{ ...person, status: nextStatus }] }].sort((a, b) => b.date.localeCompare(a.date));
+      return [...prev, { date: selectedDate, records: [{ ...person, shift: nextShift }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
-    triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`);
+    triggerNotification(`Shift berhasil diubah menjadi ${nextShift}`);
   };
 
   const handleOvertimeChange = (id: string, hours: number) => {
@@ -286,9 +310,10 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     const h = history.find(x => x.date === date);
     const recs = (h?.records || []).filter(r => r.project === selectedProject && getEmployeeType(r) === activeEmployeeType);
     const hadir = recs.filter(r => r.status === 'Hadir').length;
+    const standby = recs.filter(r => r.status === 'Standby').length;
     const cuti = recs.filter(r => r.status === 'Cuti').length;
-    const tidakHadir = recs.length - hadir - cuti;
-    return { date, total: recs.length, hadir, cuti, tidakHadir };
+    const tidakHadir = recs.filter(r => r.status === 'Tidak Hadir').length;
+    return { date, total: recs.length, hadir, standby, cuti, tidakHadir };
   }) : [];
 
   // Rekap Absensi: kumpulkan seluruh karyawan (Harian & Bulanan) yang punya data di periode ini.
@@ -319,9 +344,10 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       .map(e => {
         const sortedRecords = [...e.records].sort((a, b) => a.date.localeCompare(b.date));
         const hadir = sortedRecords.filter(r => r.status === 'Hadir').length;
+        const standby = sortedRecords.filter(r => r.status === 'Standby').length;
         const cuti = sortedRecords.filter(r => r.status === 'Cuti').length;
-        const tidakHadir = sortedRecords.length - hadir - cuti;
-        return { ...e, records: sortedRecords, hadir, cuti, tidakHadir, hariTercatat: sortedRecords.length };
+        const tidakHadir = sortedRecords.filter(r => r.status === 'Tidak Hadir').length;
+        return { ...e, records: sortedRecords, hadir, standby, cuti, tidakHadir, hariTercatat: sortedRecords.length };
       })
       .sort((a, b) => a.name.localeCompare(b.name) || a.employeeType.localeCompare(b.employeeType));
   })();
@@ -512,6 +538,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                     <th className="py-3 px-4">Tanggal</th>
                     <th className="py-3 px-4 text-center">Total Karyawan</th>
                     <th className="py-3 px-4 text-center text-emerald-600">Hadir</th>
+                    <th className="py-3 px-4 text-center text-purple-600">Standby</th>
                     <th className="py-3 px-4 text-center text-amber-600">Cuti</th>
                     <th className="py-3 px-4 text-center text-rose-600">Tidak Hadir</th>
                     <th className="py-3 px-4 text-right">Aksi</th>
@@ -528,6 +555,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                           </td>
                           <td className="py-3 px-4 text-center font-bold text-slate-700">{d.total}</td>
                           <td className="py-3 px-4 text-center font-bold text-emerald-600">{d.hadir}</td>
+                          <td className="py-3 px-4 text-center font-bold text-purple-600">{d.standby}</td>
                           <td className="py-3 px-4 text-center font-bold text-amber-600">{d.cuti}</td>
                           <td className="py-3 px-4 text-center font-bold text-rose-600">{d.tidakHadir}</td>
                           <td className="py-3 px-4 text-right">
@@ -552,7 +580,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
 
                         {isOpen && (
                           <tr>
-                            <td colSpan={6} className="p-0 bg-slate-50/60">
+                            <td colSpan={7} className="p-0 bg-slate-50/60">
                               <div className="p-4">
                                 {/* Ringkasan singkat status kehadiran hari ini */}
                                 <div className="flex flex-wrap items-center gap-3 mb-3">
@@ -602,6 +630,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                     >
                                       <option value="Semua">Semua Status</option>
                                       <option value="Hadir">Hadir</option>
+                                      <option value="Standby">Standby</option>
                                       <option value="Cuti">Cuti</option>
                                       <option value="Tidak Hadir">Tidak Hadir</option>
                                     </select>
@@ -628,7 +657,9 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                           </td>
                                         </tr>
                                       ) : (
-                                        filteredList.map((m) => (
+                                        filteredList.map((m) => {
+                                          const isWorking = m.status === 'Hadir' || m.status === 'Standby';
+                                          return (
                                           <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
                                             <td className="py-2 px-3 font-mono font-bold text-slate-400 text-[10px]">{m.id}</td>
                                             <td className="py-2 px-3">
@@ -645,7 +676,19 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                             </td>
                                             {viewMode === 'harian' && (
                                               <td className="py-2 px-3 text-center">
-                                                <span className="px-2.5 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-600">{m.shift}</span>
+                                                {isWorking ? (
+                                                  <select
+                                                    value={m.shift || 'Pagi'}
+                                                    onChange={(e) => handleShiftChange(m.id, e.target.value as 'Pagi' | 'Siang' | 'Pagi & Siang')}
+                                                    className="px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm bg-slate-100 text-slate-600"
+                                                  >
+                                                    <option value="Pagi">Pagi</option>
+                                                    <option value="Siang">Siang</option>
+                                                    <option value="Pagi & Siang">Pagi & Siang</option>
+                                                  </select>
+                                                ) : (
+                                                  <span className="text-slate-300">-</span>
+                                                )}
                                               </td>
                                             )}
                                             <td className="py-2 px-3 text-center">
@@ -655,6 +698,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                                 className={cn(
                                                   "px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm",
                                                   m.status === 'Hadir' && "bg-emerald-100 text-emerald-800",
+                                                  m.status === 'Standby' && "bg-purple-100 text-purple-800",
                                                   m.status === 'Cuti' && "bg-amber-100 text-amber-800",
                                                   m.status === 'Tidak Hadir' && "bg-rose-100 text-rose-800"
                                                 )}
@@ -663,21 +707,26 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                               </select>
                                             </td>
                                             <td className="py-2 px-3 text-center">
-                                              <select
-                                                value={m.overtimeHours || 0}
-                                                onChange={(e) => handleOvertimeChange(m.id, parseFloat(e.target.value))}
-                                                className={cn(
-                                                  "px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm",
-                                                  (m.overtimeHours || 0) > 0 ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-500"
-                                                )}
-                                              >
-                                                {OVERTIME_OPTIONS.map(h => (
-                                                  <option key={h} value={h}>{h === 0 ? '0 (Tidak ada)' : `${h} jam`}</option>
-                                                ))}
-                                              </select>
+                                              {isWorking ? (
+                                                <select
+                                                  value={m.overtimeHours || 0}
+                                                  onChange={(e) => handleOvertimeChange(m.id, parseFloat(e.target.value))}
+                                                  className={cn(
+                                                    "px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm",
+                                                    (m.overtimeHours || 0) > 0 ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-500"
+                                                  )}
+                                                >
+                                                  {OVERTIME_OPTIONS.map(h => (
+                                                    <option key={h} value={h}>{h === 0 ? '0 (Tidak ada)' : `${h} jam`}</option>
+                                                  ))}
+                                                </select>
+                                              ) : (
+                                                <span className="text-slate-300">-</span>
+                                              )}
                                             </td>
                                           </tr>
-                                        ))
+                                          );
+                                        })
                                       )}
                                     </tbody>
                                   </table>
@@ -730,6 +779,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                       <th className="py-3 px-4">ID</th>
                       <th className="py-3 px-4">Nama Karyawan</th>
                       <th className="py-3 px-4 text-center text-emerald-600">Hadir</th>
+                      <th className="py-3 px-4 text-center text-purple-600">Standby</th>
                       <th className="py-3 px-4 text-center text-amber-600">Cuti</th>
                       <th className="py-3 px-4 text-center text-rose-600">Tidak Hadir</th>
                       <th className="py-3 px-4 text-right">Aksi</th>
@@ -738,7 +788,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                   <tbody className="text-xs font-medium divide-y divide-slate-100">
                     {rekapEmployees.filter(e => e.employeeType === rekapType).length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-10 text-center text-slate-400">
+                        <td colSpan={7} className="py-10 text-center text-slate-400">
                           Belum ada data absensi {rekapType} untuk periode {period.label}. Generate terlebih dahulu di menu Absensi {rekapType}.
                         </td>
                       </tr>
@@ -757,6 +807,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                               </span>
                             </td>
                             <td className="py-3 px-4 text-center font-bold text-emerald-600">{e.hadir}</td>
+                            <td className="py-3 px-4 text-center font-bold text-purple-600">{e.standby}</td>
                             <td className="py-3 px-4 text-center font-bold text-amber-600">{e.cuti}</td>
                             <td className="py-3 px-4 text-center font-bold text-rose-600">{e.tidakHadir}</td>
                             <td className="py-3 px-4 text-right">
@@ -774,7 +825,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                           </tr>
                           {expandedRekapId === e.groupKey && (
                             <tr>
-                              <td colSpan={6} className="p-0 bg-slate-50/60">
+                              <td colSpan={7} className="p-0 bg-slate-50/60">
                                 <div className="p-3">
                                   <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
                                     Rincian Absensi - {e.name} ({e.employeeType}, {e.hariTercatat} hari tercatat)
