@@ -5,13 +5,13 @@ import {
 } from 'recharts';
 import {
   ArrowLeft, ChevronRight, Users, Briefcase, TrendingUp, Activity,
-  Search, Download, FileSpreadsheet, RefreshCw, ChevronLeft
+  Search, Download, FileSpreadsheet, RefreshCw, ChevronLeft, UserPlus, X
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import { Card, CardTitle } from './Card';
 import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
-import { Role } from '../types';
+import { Role, Manpower, SalaryHistoryEntry, RoleHistoryEntry } from '../types';
 
 // ============================================================================
 // DATA LAYER
@@ -58,6 +58,7 @@ interface RosterPerson {
   id: string;
   name: string;
   role: string;
+  employeeTypeLabel: 'SPK Harian' | 'PKWT';
 }
 
 interface DailyRecord {
@@ -65,6 +66,7 @@ interface DailyRecord {
   personId: string;
   name: string;
   role: string;
+  employeeTypeLabel: 'SPK Harian' | 'PKWT';
   shift: 'Pagi' | 'Siang' | 'Malam';
   date: string; // YYYY-MM-DD
   status: AttendanceStatus;
@@ -96,6 +98,7 @@ function buildDailyPool(roster: RosterPerson[], seed: number): DailyRecord[] {
         personId: person.id,
         name: person.name,
         role: person.role,
+        employeeTypeLabel: person.employeeTypeLabel,
         shift: SHIFTS[Math.floor(rand() * SHIFTS.length)],
         date: dateStr,
         status,
@@ -217,15 +220,136 @@ export function MandaysSiteDetailWidget({
   projectName: string;
   onBack: () => void;
 }) {
-  const { manpowerList } = useAppContext();
+  const { manpowerList, employees, setEmployees, setManpowerList, setSalaryHistory, setProjectHistory, setRoleHistory, setAttendanceHistory } = useAppContext();
 
   const roster: RosterPerson[] = useMemo(
-    () => manpowerList.filter((m) => m.project === projectName).map((m) => ({ id: m.id, name: m.name, role: m.role })),
+    () => manpowerList.filter((m) => m.project === projectName).map((m) => ({
+      id: m.id,
+      name: m.name,
+      role: m.role,
+      // Kedua tipe karyawan (SPK Harian & PKWT) ikut masuk ke roster proyek ini,
+      // bukan cuma yang Harian - tinggal dilabelin biar kebaca di tabel.
+      employeeTypeLabel: m.employeeType === 'Harian' ? 'SPK Harian' : 'PKWT',
+    })),
     [manpowerList, projectName]
   );
 
   const pool = useMemo(() => buildDailyPool(roster, 42 + projectName.length * 97), [roster, projectName]);
   const headcount = roster.length;
+
+  // --------------------------------------------------------------------
+  // TAMBAH KARYAWAN langsung dari halaman Rekap Mandays per-proyek ini.
+  // Pilih dari Database Karyawan yang belum punya data payroll, konek
+  // otomatis ke manpowerList (Basis Data Payroll) DAN ke Absensi (karena
+  // Absensi Harian/Bulanan juga ambil roster dari manpowerList yang project-nya
+  // sama dengan proyek ini).
+  // --------------------------------------------------------------------
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addSearch, setAddSearch] = useState('');
+  const [addEmployeeId, setAddEmployeeId] = useState('');
+  const [addRole, setAddRole] = useState('Teknisi Lapangan');
+  const [addType, setAddType] = useState<'Harian' | 'Bulanan'>('Harian');
+  const [addDailyRate, setAddDailyRate] = useState('150000');
+  const [addBasicSalary, setAddBasicSalary] = useState('4500000');
+  const [addOvertimeRate, setAddOvertimeRate] = useState('20000');
+
+  const unassignedEmployees = employees.filter((e) => !manpowerList.some((m) => m.id === e.id));
+  const filteredUnassigned = unassignedEmployees.filter((e) =>
+    e.fullName.toLowerCase().includes(addSearch.toLowerCase()) || e.nik.includes(addSearch)
+  );
+
+  // Begitu karyawan baru di-assign ke proyek ini, langsung masukin dia ke Absensi hari ini
+  // (status Hadir) - supaya admin nggak perlu klik "Tambah Karyawan" lagi di Absensi.
+  const addToTodayAttendance = (manpower: Manpower) => {
+    const record: Manpower = {
+      ...manpower,
+      status: 'Hadir',
+      shift: manpower.employeeType === 'Harian' ? 'Pagi' : undefined,
+      overtimeHours: 0,
+    };
+    setAttendanceHistory((prev) => {
+      const idx = prev.findIndex((h) => h.date === TODAY_STR);
+      if (idx >= 0) {
+        if (prev[idx].records.some((r) => r.id === manpower.id)) return prev;
+        const next = [...prev];
+        next[idx] = { ...next[idx], records: [...next[idx].records, record] };
+        return next;
+      }
+      return [...prev, { date: TODAY_STR, records: [record] }].sort((a, b) => b.date.localeCompare(a.date));
+    });
+  };
+
+  const handleAddEmployee = () => {
+    const emp = employees.find((e) => e.id === addEmployeeId);
+    if (!emp) return;
+
+    const newManpower: Manpower = {
+      id: emp.id,
+      name: emp.fullName,
+      role: addRole,
+      project: projectName,
+      employeeType: addType,
+      status: 'Hadir',
+      overtimeHours: 0,
+      dailyRate: addType === 'Harian' ? parseInt(addDailyRate) || 0 : undefined,
+      basicSalary: addType === 'Bulanan' ? parseInt(addBasicSalary) || 0 : undefined,
+      overtimeRate: parseInt(addOvertimeRate) || 0,
+    };
+    setManpowerList((prev) => [newManpower, ...prev]);
+    setEmployees((prev) => prev.map((e) => (e.id === emp.id ? { ...e, role: addRole, project: projectName } : e)));
+
+    if (addType === 'Bulanan' && newManpower.basicSalary) {
+      const genesis: SalaryHistoryEntry = {
+        id: `SAL-${emp.id}-${Date.now()}`,
+        manpowerId: emp.id,
+        amount: newManpower.basicSalary,
+        effectiveFrom: TODAY_STR,
+        effectiveTo: null,
+        isActive: true,
+        reason: `Gaji awal saat assign ke proyek ${projectName} dari Rekap Mandays`,
+        changedBy: role,
+        changedAt: new Date().toISOString(),
+      };
+      setSalaryHistory((prev) => [genesis, ...prev]);
+    }
+
+    // Genesis Riwayat Penempatan Proyek - supaya kalau nanti karyawan ini dipindah
+    // proyek lagi, site pertama dia kerja (proyek ini) tetap tercatat di riwayat.
+    setProjectHistory((prev) => [
+      {
+        id: `PLC-${emp.id}-${Date.now()}`,
+        manpowerId: emp.id,
+        project: projectName,
+        dateStart: TODAY_STR,
+        dateEnd: null,
+        isActive: true,
+      },
+      ...prev,
+    ]);
+
+    // Genesis Riwayat Jabatan, sama alasannya seperti Riwayat Penempatan Proyek di atas.
+    setRoleHistory((prev) => [
+      {
+        id: `ROL-${emp.id}-${Date.now()}`,
+        manpowerId: emp.id,
+        role: addRole,
+        dateStart: TODAY_STR,
+        dateEnd: null,
+        isActive: true,
+      },
+      ...prev,
+    ]);
+
+    // Langsung masukin ke Absensi hari ini juga - biar konek, nggak perlu tambah manual lagi.
+    addToTodayAttendance(newManpower);
+
+    setShowAddForm(false);
+    setAddEmployeeId('');
+    setAddSearch('');
+    setAddDailyRate('150000');
+    setAddBasicSalary('4500000');
+    setAddOvertimeRate('20000');
+  };
 
   // --------------------------------------------------------------------
   // STATE: filter periode
@@ -259,7 +383,27 @@ export function MandaysSiteDetailWidget({
   const [tableSearch, setTableSearch] = useState('');
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 8;
-  useEffect(() => { setPage(1); setTableSearch(''); }, [filterType, dailyDate, weeklyWeek, monthlyMonth, yearlyYear, customStart, customEnd]);
+
+  // Expand baris periode (Weekly/Monthly/Yearly/Custom) buat lihat siapa aja orangnya
+  // di periode itu - accordion, cuma satu yang bisa kebuka dalam satu waktu.
+  const [expandedPeriodId, setExpandedPeriodId] = useState<string | null>(null);
+
+  useEffect(() => { setPage(1); setTableSearch(''); setExpandedPeriodId(null); }, [filterType, dailyDate, weeklyWeek, monthlyMonth, yearlyYear, customStart, customEnd]);
+
+  const getPersonBreakdown = (rangeStart: string, rangeEnd: string) => {
+    const entries = entriesInRange(pool, rangeStart, rangeEnd);
+    const byPerson = new Map<string, { personId: string; name: string; role: string; employeeTypeLabel: 'SPK Harian' | 'PKWT'; mandays: number; hariHadir: number; hariTercatat: number }>();
+    entries.forEach((e) => {
+      if (!byPerson.has(e.personId)) {
+        byPerson.set(e.personId, { personId: e.personId, name: e.name, role: e.role, employeeTypeLabel: e.employeeTypeLabel, mandays: 0, hariHadir: 0, hariTercatat: 0 });
+      }
+      const p = byPerson.get(e.personId)!;
+      p.mandays += e.mandayValue;
+      if (e.status === 'Hadir') p.hariHadir += 1;
+      p.hariTercatat += 1;
+    });
+    return Array.from(byPerson.values()).sort((a, b) => b.mandays - a.mandays);
+  };
 
   // --------------------------------------------------------------------
   // Bangun trend chart + period rows + (khusus daily) daftar per-orang
@@ -450,8 +594,8 @@ export function MandaysSiteDetailWidget({
     if (isDaily) {
       exportRowsToCSV(
         `Mandays_${projectName}_${dailyDate}.csv`,
-        ['Nama', 'Jabatan', 'Shift', 'Status', 'Nilai Manday'],
-        dailyFiltered.map((r) => [r.name, r.role, r.shift, r.status, r.mandayValue])
+        ['Nama', 'Jabatan', 'Tipe', 'Shift', 'Status', 'Nilai Manday'],
+        dailyFiltered.map((r) => [r.name, r.role, r.employeeTypeLabel, r.shift, r.status, r.mandayValue])
       );
     } else {
       exportRowsToCSV(
@@ -466,8 +610,8 @@ export function MandaysSiteDetailWidget({
     if (isDaily) {
       exportRowsToPDF(
         `Mandays ${projectName} - ${dailyDate}`,
-        ['Nama', 'Jabatan', 'Shift', 'Status', 'Manday'],
-        dailyFiltered.map((r) => [r.name, r.role, r.shift, r.status, r.mandayValue])
+        ['Nama', 'Jabatan', 'Tipe', 'Shift', 'Status', 'Manday'],
+        dailyFiltered.map((r) => [r.name, r.role, r.employeeTypeLabel, r.shift, r.status, r.mandayValue])
       );
     } else {
       exportRowsToPDF(
@@ -481,19 +625,105 @@ export function MandaysSiteDetailWidget({
   return (
     <div className="space-y-6">
       {/* ================= BREADCRUMB + HEADER ================= */}
-      <div>
-        <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-          <button onClick={onBack} className="hover:text-slate-700 transition-colors flex items-center gap-1">
-            <ArrowLeft className="w-3 h-3" /> Rekap Mandays
-          </button>
-          <ChevronRight className="w-3 h-3" />
-          <span className="text-slate-600">{projectName}</span>
+      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+            <button onClick={onBack} className="hover:text-slate-700 transition-colors flex items-center gap-1">
+              <ArrowLeft className="w-3 h-3" /> Rekap Mandays
+            </button>
+            <ChevronRight className="w-3 h-3" />
+            <span className="text-slate-600">{projectName}</span>
+          </div>
+          <h1 className="text-lg font-bold text-slate-800">{projectName}</h1>
+          <p className="text-xs text-slate-400 mt-0.5 max-w-xl">
+            Analisis mandays &amp; utilisasi manpower untuk proyek/site ini - {headcount} manpower terdaftar, diperbarui otomatis mengikuti filter periode di bawah.
+          </p>
         </div>
-        <h1 className="text-lg font-bold text-slate-800">{projectName}</h1>
-        <p className="text-xs text-slate-400 mt-0.5 max-w-xl">
-          Analisis mandays &amp; utilisasi manpower untuk proyek/site ini - {headcount} manpower terdaftar, diperbarui otomatis mengikuti filter periode di bawah.
-        </p>
+        <button
+          onClick={() => setShowAddForm((v) => !v)}
+          className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+        >
+          <UserPlus className="w-3.5 h-3.5" /> Tambah Karyawan
+        </button>
       </div>
+
+      {/* Form tambah karyawan - pilih dari Database Karyawan yang belum punya data payroll,
+          langsung ditempatkan ke proyek ini & otomatis muncul juga di Absensi. */}
+      {showAddForm && (
+        <Card>
+          <div className="mb-3">
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Tambah Karyawan ke {projectName}</span>
+            <span className="text-[10px] text-slate-400">Konek otomatis ke Database Karyawan & Absensi.</span>
+          </div>
+          <div className="space-y-3">
+            <div>
+              <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Pilih Karyawan (dari Database Karyawan)</label>
+              <input
+                type="text"
+                placeholder="Cari nama / NIK..."
+                value={addSearch}
+                onChange={(e) => setAddSearch(e.target.value)}
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+              <select
+                value={addEmployeeId}
+                onChange={(e) => setAddEmployeeId(e.target.value)}
+                className="w-full mt-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
+              >
+                <option value="">-- Pilih Karyawan --</option>
+                {filteredUnassigned.map((e) => (
+                  <option key={e.id} value={e.id}>{e.fullName} ({e.id})</option>
+                ))}
+              </select>
+              {filteredUnassigned.length === 0 && (
+                <p className="text-[10px] text-slate-400 mt-1">Semua karyawan di Database Karyawan sudah punya data payroll. Tambah karyawan baru dulu di menu Database Karyawan.</p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Jabatan</label>
+                <select value={addRole} onChange={(e) => setAddRole(e.target.value)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer">
+                  {['Teknisi Lapangan', 'Supervisor', 'Admin Proyek', 'Safety Officer'].map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Tipe Karyawan (untuk Absensi Harian/Bulanan)</label>
+                <select value={addType} onChange={(e) => setAddType(e.target.value as 'Harian' | 'Bulanan')} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer">
+                  <option value="Harian">Harian (SPK Harian)</option>
+                  <option value="Bulanan">Bulanan (PKWT)</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Rate Lembur / Jam (Rp)</label>
+                <input type="number" value={addOvertimeRate} onChange={(e) => setAddOvertimeRate(e.target.value)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+              </div>
+              {addType === 'Harian' ? (
+                <div>
+                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Daily Rate (Rp)</label>
+                  <input type="number" value={addDailyRate} onChange={(e) => setAddDailyRate(e.target.value)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                </div>
+              ) : (
+                <div>
+                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Gaji Pokok Bulanan (Rp)</label>
+                  <input type="number" value={addBasicSalary} onChange={(e) => setAddBasicSalary(e.target.value)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setShowAddForm(false)} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition-colors">Batal</button>
+              <button
+                onClick={handleAddEmployee}
+                disabled={!addEmployeeId}
+                className={cn("px-4 py-2 rounded-lg text-xs font-bold transition-colors shadow-sm", !addEmployeeId ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-emerald-600 hover:bg-emerald-700 text-white")}
+              >
+                Simpan & Tambahkan
+              </button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* ================= SUMMARY CARDS ================= */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -692,6 +922,7 @@ export function MandaysSiteDetailWidget({
                     <>
                       <th className="py-3 px-4">Nama</th>
                       <th className="py-3 px-4">Jabatan</th>
+                      <th className="py-3 px-4 text-center">Tipe</th>
                       <th className="py-3 px-4 text-center">Shift</th>
                       <th className="py-3 px-4 text-center">Status Kehadiran</th>
                       <th className="py-3 px-4 text-center">Nilai Manday</th>
@@ -703,6 +934,7 @@ export function MandaysSiteDetailWidget({
                       <th className="py-3 px-4 text-center">Total Mandays</th>
                       <th className="py-3 px-4 text-center">Attendance</th>
                       <th className="py-3 px-4 text-center">Utilisasi</th>
+                      <th className="py-3 px-4 text-right">Aksi</th>
                     </>
                   )}
                 </tr>
@@ -710,12 +942,20 @@ export function MandaysSiteDetailWidget({
               <tbody className="text-xs font-medium divide-y divide-slate-100">
                 {isDaily ? (
                   pagedDaily.length === 0 ? (
-                    <tr><td colSpan={5} className="py-10 text-center text-slate-400 font-medium">Tidak ada data untuk tanggal/pencarian ini.</td></tr>
+                    <tr><td colSpan={6} className="py-10 text-center text-slate-400 font-medium">Tidak ada data untuk tanggal/pencarian ini.</td></tr>
                   ) : (
                     pagedDaily.map((r) => (
                       <tr key={r.id} className="hover:bg-slate-50/50 transition-colors">
                         <td className="py-3 px-4 font-bold text-slate-800">{r.name}</td>
                         <td className="py-3 px-4 text-slate-600">{r.role}</td>
+                        <td className="py-3 px-4 text-center">
+                          <span className={cn(
+                            "px-2 py-0.5 rounded text-[9px] font-bold",
+                            r.employeeTypeLabel === 'SPK Harian' ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-600"
+                          )}>
+                            {r.employeeTypeLabel}
+                          </span>
+                        </td>
                         <td className="py-3 px-4 text-center">
                           <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600">{r.shift}</span>
                         </td>
@@ -730,31 +970,95 @@ export function MandaysSiteDetailWidget({
                   )
                 ) : (
                   pagedPeriod.length === 0 ? (
-                    <tr><td colSpan={5} className="py-10 text-center text-slate-400 font-medium">Tidak ada data yang cocok.</td></tr>
+                    <tr><td colSpan={6} className="py-10 text-center text-slate-400 font-medium">Tidak ada data yang cocok.</td></tr>
                   ) : (
-                    pagedPeriod.map((r) => (
-                      <tr key={r.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-3 px-4 font-bold text-slate-800">{r.period}</td>
-                        <td className="py-3 px-4 text-center font-bold text-slate-700">{r.headcount}</td>
-                        <td className="py-3 px-4 text-center font-bold text-blue-600">{r.totalMandays}</td>
-                        <td className="py-3 px-4 text-center">
-                          <span className={cn(
-                            "text-[10px] px-2 py-0.5 rounded-full font-bold",
-                            r.attendance >= 90 ? "bg-emerald-100 text-emerald-700" : r.attendance >= 80 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"
-                          )}>
-                            {r.attendance}%
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          <span className={cn(
-                            "text-[10px] px-2 py-0.5 rounded-full font-bold",
-                            r.utilisasi >= 90 ? "bg-emerald-100 text-emerald-700" : r.utilisasi >= 80 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"
-                          )}>
-                            {r.utilisasi}%
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                    pagedPeriod.map((r) => {
+                      const isOpen = expandedPeriodId === r.id;
+                      return (
+                        <React.Fragment key={r.id}>
+                          <tr className={cn("hover:bg-slate-50/50 transition-colors", isOpen && "bg-blue-50/40")}>
+                            <td className="py-3 px-4 font-bold text-slate-800">{r.period}</td>
+                            <td className="py-3 px-4 text-center font-bold text-slate-700">{r.headcount}</td>
+                            <td className="py-3 px-4 text-center font-bold text-blue-600">{r.totalMandays}</td>
+                            <td className="py-3 px-4 text-center">
+                              <span className={cn(
+                                "text-[10px] px-2 py-0.5 rounded-full font-bold",
+                                r.attendance >= 90 ? "bg-emerald-100 text-emerald-700" : r.attendance >= 80 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"
+                              )}>
+                                {r.attendance}%
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <span className={cn(
+                                "text-[10px] px-2 py-0.5 rounded-full font-bold",
+                                r.utilisasi >= 90 ? "bg-emerald-100 text-emerald-700" : r.utilisasi >= 80 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"
+                              )}>
+                                {r.utilisasi}%
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                onClick={() => setExpandedPeriodId(isOpen ? null : r.id)}
+                                className={cn(
+                                  "inline-flex items-center gap-1 px-3 py-1.5 rounded text-[10px] font-bold transition-colors",
+                                  isOpen ? "bg-slate-900 text-white hover:bg-slate-800" : "bg-blue-600 text-white hover:bg-blue-700"
+                                )}
+                              >
+                                {isOpen ? 'Tutup' : 'Lihat Detail'}
+                              </button>
+                            </td>
+                          </tr>
+                          {isOpen && (
+                            <tr>
+                              <td colSpan={6} className="p-0 bg-slate-50/60">
+                                <div className="p-3">
+                                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
+                                    Detail Manpower - {r.period} ({r.rangeStart} s/d {r.rangeEnd})
+                                  </span>
+                                  <div className="overflow-x-auto border border-slate-100 rounded-lg bg-white">
+                                    <table className="w-full text-left border-collapse">
+                                      <thead>
+                                        <tr className="bg-slate-100 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
+                                          <th className="py-2 px-3">Nama</th>
+                                          <th className="py-2 px-3">Jabatan</th>
+                                          <th className="py-2 px-3 text-center">Tipe</th>
+                                          <th className="py-2 px-3 text-center">Hari Tercatat</th>
+                                          <th className="py-2 px-3 text-center">Hari Hadir</th>
+                                          <th className="py-2 px-3 text-center">Total Mandays</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="text-[11px] font-medium divide-y divide-slate-100">
+                                        {getPersonBreakdown(r.rangeStart, r.rangeEnd).length === 0 ? (
+                                          <tr><td colSpan={6} className="py-6 text-center text-slate-400">Tidak ada data manpower di periode ini.</td></tr>
+                                        ) : (
+                                          getPersonBreakdown(r.rangeStart, r.rangeEnd).map((p) => (
+                                            <tr key={p.personId} className="hover:bg-slate-50/50 transition-colors">
+                                              <td className="py-2 px-3 font-bold text-slate-800">{p.name}</td>
+                                              <td className="py-2 px-3 text-slate-600">{p.role}</td>
+                                              <td className="py-2 px-3 text-center">
+                                                <span className={cn(
+                                                  "px-2 py-0.5 rounded text-[9px] font-bold",
+                                                  p.employeeTypeLabel === 'SPK Harian' ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-600"
+                                                )}>
+                                                  {p.employeeTypeLabel}
+                                                </span>
+                                              </td>
+                                              <td className="py-2 px-3 text-center text-slate-600">{p.hariTercatat}</td>
+                                              <td className="py-2 px-3 text-center font-bold text-emerald-600">{p.hariHadir}</td>
+                                              <td className="py-2 px-3 text-center font-bold text-blue-600">{p.mandays} MD</td>
+                                            </tr>
+                                          ))
+                                        )}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
                   )
                 )}
               </tbody>

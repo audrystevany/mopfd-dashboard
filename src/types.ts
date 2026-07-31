@@ -46,7 +46,7 @@ export interface Manpower {
   project: string;
   employeeType?: 'Harian' | 'Bulanan'; // jenis karyawan: harian (part-time) atau bulanan
   status: 'Hadir' | 'Cuti' | 'Dinas Luar' | 'Sakit/Izin' | 'Tidak Hadir';
-  shift?: 'Pagi' | 'Siang'; // hanya relevan untuk karyawan harian pada data absensi
+  shift?: 'Pagi' | 'Siang' | 'Pagi & Siang'; // hanya relevan untuk karyawan harian pada data absensi
   overtimeHours: number;
   dailyRate?: number;   // rate harian, khusus karyawan Harian (Rp/hari kehadiran)
   standbyRate?: number; // rate standby harian, khusus karyawan Harian (Rp/hari standby)
@@ -65,6 +65,46 @@ export interface Employee {
   project?: string;
   basicSalary?: number;
   overtimeRate?: number;
+}
+
+export interface FitToWorkEntry {
+  id: string;
+  manpowerId: string;
+  date: string;
+  items: Record<string, boolean>; // key kriteria -> true kalau dicentang (artinya kriteria ini ADA/bermasalah)
+  notes: string;
+  checkedBy: string;
+  isFit: boolean; // true hanya kalau TIDAK ADA satupun kriteria yang dicentang
+}
+
+export interface RoleHistoryEntry {
+  id: string;
+  manpowerId: string;
+  role: string;
+  dateStart: string;       // tanggal mulai menjabat role ini
+  dateEnd: string | null;  // tanggal berakhir menjabat role ini (null = masih aktif)
+  isActive: boolean;
+}
+
+export interface ProjectPlacementEntry {
+  id: string;
+  manpowerId: string;
+  project: string;
+  dateStart: string;        // tanggal mulai ditempatkan di proyek ini
+  dateEnd: string | null;   // tanggal terakhir kerja di proyek ini (null = masih aktif)
+  isActive: boolean;
+}
+
+export interface SalaryHistoryEntry {
+  id: string;
+  manpowerId: string;
+  amount: number;
+  effectiveFrom: string;       // YYYY-MM-DD
+  effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
+  isActive: boolean;
+  reason?: string;
+  changedBy: string;           // role/user yang melakukan perubahan
+  changedAt: string;           // ISO datetime - waktu perubahan tercatat
 }
 
 export interface WarningLetter {

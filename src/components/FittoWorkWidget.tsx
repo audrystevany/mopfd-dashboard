@@ -5,69 +5,177 @@ import {
 import { Card, CardTitle } from './Card';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
-import { Role } from '../types';
+import { Role, FitToWorkEntry } from '../types';
 
 // ============================================================================
-// Fit to Work - checklist kelayakan fisik/kesehatan sebelum mulai kerja,
-// diisi per-karyawan per-tanggal. Terpisah dari status Hadir/Cuti (Absensi),
-// karena orang bisa "Hadir" tapi tetap harus lolos checklist ini dulu sebelum
-// diizinkan bekerja hari itu.
+// Fit to Work - checklist kriteria medis yang MENGGUGURKAN kelayakan kerja.
+// PENTING: logikanya kebalik dari checklist biasa - kalau SATU SAJA kriteria
+// di bawah ini dicentang (artinya kondisi itu ADA pada karyawan), maka dia
+// otomatis dinyatakan TIDAK FIT TO WORK. Kalau semua kosong (tidak ada
+// satupun kriteria yang berlaku), baru dinyatakan Fit to Work.
+// Disimpan di AppContext (bukan state lokal) supaya status Fit to Work bisa
+// dibaca juga dari Database Karyawan.
 // ============================================================================
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const toDateStr = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const TODAY_STR = toDateStr(new Date());
 
-const CHECKLIST_ITEMS: { key: string; label: string }[] = [
-  { key: 'sehat', label: 'Kondisi fisik sehat, tidak sedang sakit' },
-  { key: 'istirahat', label: 'Sudah cukup istirahat (tidur minimal 6 jam)' },
-  { key: 'bebasAlkohol', label: 'Tidak dalam pengaruh alkohol / NAPZA' },
-  { key: 'stabilEmosi', label: 'Kondisi emosi stabil, tidak sedang stres berat' },
-  { key: 'apdLengkap', label: 'APD (Alat Pelindung Diri) lengkap & layak pakai' },
-  { key: 'obatKantuk', label: 'Tidak sedang mengonsumsi obat yang menyebabkan kantuk' },
-  { key: 'pahamInstruksi', label: 'Memahami instruksi kerja & potensi bahaya hari ini' },
+interface ChecklistItem { key: string; label: string }
+interface ChecklistCategory { category: string; items: ChecklistItem[] }
+
+const CHECKLIST_CATEGORIES: ChecklistCategory[] = [
+  {
+    category: 'Sistem Kardiovaskular & Sirkulasi',
+    items: [
+      { key: 'hipertensi_berat', label: 'Hipertensi berat (>160/100 mmHg)' },
+      { key: 'hipotensi_berat', label: 'Hipotensi berat atau bergejala pingsan' },
+      { key: 'aritmia', label: 'Gangguan irama jantung (aritmia)' },
+      { key: 'riwayat_jantung_stroke', label: 'Riwayat serangan jantung atau stroke baru/belum stabil' },
+      { key: 'gagal_jantung', label: 'Gagal jantung kronis' },
+    ],
+  },
+  {
+    category: 'Sistem Saraf & Neurologi',
+    items: [
+      { key: 'kejang_epilepsi', label: 'Riwayat kejang, epilepsi, atau pingsan mendadak (syncope)' },
+      { key: 'vertigo', label: 'Riwayat vertigo atau gangguan sistem vestibular (keseimbangan)' },
+      { key: 'tremor', label: 'Tremor berat atau gangguan fungsi motorik' },
+      { key: 'migrain_kronis', label: 'Migrain kronis yang melumpuhkan' },
+    ],
+  },
+  {
+    category: 'Sistem Pernapasan',
+    items: [
+      { key: 'asma_akut', label: 'Asma akut atau sering kambuh' },
+      { key: 'ppok', label: 'Penyakit Paru Obstruktif Kronis (PPOK)' },
+      { key: 'sleep_apnea', label: 'Sleep apnea berat (risiko sering tertidur mendadak)' },
+      { key: 'fungsi_paru_buruk', label: 'Penurunan fungsi paru berat (hasil spirometri buruk)' },
+    ],
+  },
+  {
+    category: 'Sistem Metabolik & Organ Dalam',
+    items: [
+      { key: 'diabetes_tidak_terkontrol', label: 'Diabetes tidak terkontrol atau hipoglikemia berulang' },
+      { key: 'anemia_berat', label: 'Anemia berat (kadar Hb sangat rendah)' },
+      { key: 'ginjal_hati_lanjut', label: 'Penyakit ginjal atau hati tahap lanjut' },
+      { key: 'hernia_aktif', label: 'Hernia aktif (inguinalis/umbilikalis)' },
+      { key: 'batu_ginjal_akut', label: 'Batu ginjal akut (kolik renal)' },
+    ],
+  },
+  {
+    category: 'Penglihatan & Pendengaran',
+    items: [
+      { key: 'penglihatan_berat', label: 'Gangguan penglihatan berat (visus buruk tanpa koreksi)' },
+      { key: 'buta_warna_total', label: 'Buta warna total' },
+      { key: 'night_blindness', label: 'Gangguan penglihatan malam (night blindness)' },
+      { key: 'gangguan_pendengaran', label: 'Gangguan pendengaran berat atau tuli' },
+    ],
+  },
+  {
+    category: 'Penyakit Menular & Infeksi Akut',
+    items: [
+      { key: 'tb_aktif', label: 'Tuberkulosis (TB Paru) aktif' },
+      { key: 'hepatitis_a_aktif', label: 'Hepatitis A aktif' },
+      { key: 'kulit_menular_aktif', label: 'Penyakit kulit menular aktif' },
+      { key: 'demam_infeksi_akut', label: 'Demam tinggi atau infeksi akut saat pemeriksaan' },
+    ],
+  },
+  {
+    category: 'Muskuloskeletal (Otot & Tulang)',
+    items: [
+      { key: 'hnp', label: 'Saraf terjepit (HNP) atau kelainan tulang belakang berat' },
+      { key: 'keterbatasan_sendi', label: 'Keterbatasan gerak sendi utama (bahu, lutut, pinggul)' },
+      { key: 'patah_tulang_belum_sembuh', label: 'Patah tulang yang belum menyembuh sempurna' },
+      { key: 'kelemahan_otot_kronis', label: 'Kelemahan otot kronis' },
+    ],
+  },
+  {
+    category: 'Zat, Obat-obatan & Kesehatan Mental',
+    items: [
+      { key: 'napza_positif', label: 'Hasil tes positif NAPZA' },
+      { key: 'alkohol_melebihi_batas', label: 'Kadar alkohol melebihi batas toleransi' },
+      { key: 'obat_rutin_kantuk', label: 'Konsumsi obat resep rutin yang menyebabkan kantuk/refleks lambat' },
+      { key: 'depresi_kecemasan_psikosis', label: 'Depresi berat, kecemasan ekstrem, atau psikosis aktif' },
+      { key: 'insomnia_kronis_berat', label: 'Insomnia kronis berat yang menurunkan konsentrasi' },
+    ],
+  },
+  {
+    category: 'Kondisi & Risiko Lingkungan Khusus',
+    items: [
+      { key: 'klaustrofobia', label: 'Klaustrofobia (takut ruang sempit)' },
+      { key: 'akrofobia_berat', label: 'Akrofobia berat (takut ketinggian)' },
+      { key: 'alergi_berat_anafilaksis', label: 'Riwayat alergi berat (anafilaksis) terhadap zat/bahan kimia kerja' },
+      { key: 'obesitas_morbid', label: 'Obesitas morbid (BMI > 40) yang membatasi penggunaan APD atau evakuasi' },
+      { key: 'kehamilan_risiko_tinggi', label: 'Kehamilan risiko tinggi (khusus area radiasi/bahan kimia berbahaya)' },
+    ],
+  },
 ];
 
-interface ChecklistEntry {
+const ALL_ITEMS: ChecklistItem[] = CHECKLIST_CATEGORIES.flatMap((c) => c.items);
+
+// Diekspor supaya widget lain (mis. Database Karyawan) bisa nampilin label yang
+// proper, bukan raw key, waktu nunjukin kriteria mana yang bikin karyawan Tidak Fit.
+export const FIT_TO_WORK_ITEM_LABELS: Record<string, string> = Object.fromEntries(
+  ALL_ITEMS.map((c) => [c.key, c.label])
+);
+
+interface ChecklistDraft {
   items: Record<string, boolean>;
   notes: string;
   checkedBy: string;
-  filled: boolean; // sudah pernah disimpan atau belum
 }
 
-const emptyEntry = (): ChecklistEntry => ({
-  items: Object.fromEntries(CHECKLIST_ITEMS.map((c) => [c.key, false])),
+const emptyDraft = (): ChecklistDraft => ({
+  items: Object.fromEntries(ALL_ITEMS.map((c) => [c.key, false])),
   notes: '',
   checkedBy: '',
-  filled: false,
 });
 
+// Fit hanya kalau TIDAK ADA satupun kriteria yang dicentang
+const computeIsFit = (items: Record<string, boolean>): boolean => ALL_ITEMS.every((c) => !items[c.key]);
+
 export function FitToWorkWidget({ role }: { role: Role }) {
-  const { manpowerList } = useAppContext();
+  const { manpowerList, fitToWorkRecords, setFitToWorkRecords } = useAppContext();
 
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(TODAY_STR);
-  const [entries, setEntries] = useState<Record<string, ChecklistEntry>>({}); // key = `${employeeId}|${date}`
   const [modalEmployeeId, setModalEmployeeId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ChecklistEntry>(emptyEntry());
+  const [draft, setDraft] = useState<ChecklistDraft>(emptyDraft());
 
   const availableProjects = Array.from(new Set(manpowerList.map((m) => m.project)));
   const projectManpower = selectedProject ? manpowerList.filter((m) => m.project === selectedProject) : [];
 
-  const getEntryKey = (employeeId: string) => `${employeeId}|${selectedDate}`;
-  const getEntry = (employeeId: string): ChecklistEntry => entries[getEntryKey(employeeId)] || emptyEntry();
-
-  const isFit = (entry: ChecklistEntry) => entry.filled && CHECKLIST_ITEMS.every((c) => entry.items[c.key]);
+  const getEntry = (employeeId: string): FitToWorkEntry | null =>
+    fitToWorkRecords.find((r) => r.manpowerId === employeeId && r.date === selectedDate) || null;
 
   const openModal = (employeeId: string) => {
-    const existing = entries[getEntryKey(employeeId)];
-    setDraft(existing ? { ...existing } : emptyEntry());
+    const existing = getEntry(employeeId);
+    setDraft(existing ? { items: { ...existing.items }, notes: existing.notes, checkedBy: existing.checkedBy } : emptyDraft());
     setModalEmployeeId(employeeId);
   };
 
   const saveDraft = () => {
     if (!modalEmployeeId) return;
-    setEntries((prev) => ({ ...prev, [getEntryKey(modalEmployeeId)]: { ...draft, filled: true } }));
+    const isFit = computeIsFit(draft.items);
+    const newEntry: FitToWorkEntry = {
+      id: `FTW-${modalEmployeeId}-${selectedDate}`,
+      manpowerId: modalEmployeeId,
+      date: selectedDate,
+      items: draft.items,
+      notes: draft.notes,
+      checkedBy: draft.checkedBy,
+      isFit,
+    };
+    setFitToWorkRecords((prev) => {
+      const idx = prev.findIndex((r) => r.manpowerId === modalEmployeeId && r.date === selectedDate);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = newEntry;
+        return next;
+      }
+      return [newEntry, ...prev];
+    });
     setModalEmployeeId(null);
   };
 
@@ -77,13 +185,15 @@ export function FitToWorkWidget({ role }: { role: Role }) {
   const summary = projectManpower.reduce(
     (acc, m) => {
       const entry = getEntry(m.id);
-      if (!entry.filled) acc.belum++;
-      else if (isFit(entry)) acc.fit++;
+      if (!entry) acc.belum++;
+      else if (entry.isFit) acc.fit++;
       else acc.tidakFit++;
       return acc;
     },
     { fit: 0, tidakFit: 0, belum: 0 }
   );
+
+  const checkedCount = ALL_ITEMS.filter((c) => draft.items[c.key]).length;
 
   return (
     <div className="space-y-6">
@@ -142,7 +252,7 @@ export function FitToWorkWidget({ role }: { role: Role }) {
                 Kembali ke Daftar Proyek
               </button>
               <CardTitle className="mb-0">Fit to Work - {selectedProject}</CardTitle>
-              <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Checklist Kelayakan Kerja Harian</span>
+              <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Checklist Kriteria Medis yang Menggugurkan Kelayakan Kerja</span>
             </div>
             <input
               type="date"
@@ -184,23 +294,22 @@ export function FitToWorkWidget({ role }: { role: Role }) {
                 ) : (
                   projectManpower.map((m) => {
                     const entry = getEntry(m.id);
-                    const fit = isFit(entry);
                     return (
                       <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
                         <td className="py-3 px-4 font-bold text-slate-800">{m.name}</td>
                         <td className="py-3 px-4 text-slate-600">{m.role}</td>
                         <td className="py-3 px-4 text-center">
-                          {!entry.filled ? (
+                          {!entry ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-500">
                               <AlertTriangle className="w-3 h-3" /> Belum Diisi
                             </span>
-                          ) : fit ? (
+                          ) : entry.isFit ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700">
                               <CheckCircle2 className="w-3 h-3" /> Fit to Work
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-bold bg-rose-100 text-rose-700">
-                              <XCircle className="w-3 h-3" /> Tidak Fit
+                              <XCircle className="w-3 h-3" /> Tidak Fit ({ALL_ITEMS.filter((c) => entry.items[c.key]).length} kriteria)
                             </span>
                           )}
                         </td>
@@ -209,7 +318,7 @@ export function FitToWorkWidget({ role }: { role: Role }) {
                             onClick={() => openModal(m.id)}
                             className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 text-white rounded text-[10px] font-bold hover:bg-slate-800 transition-colors"
                           >
-                            <ClipboardCheck className="w-3 h-3" /> {entry.filled ? 'Ubah Checklist' : 'Isi Checklist'}
+                            <ClipboardCheck className="w-3 h-3" /> {entry ? 'Ubah Checklist' : 'Isi Checklist'}
                           </button>
                         </td>
                       </tr>
@@ -225,7 +334,7 @@ export function FitToWorkWidget({ role }: { role: Role }) {
       {/* MODAL CHECKLIST */}
       {modalEmployee && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto shadow-xl flex flex-col">
+          <div className="bg-white rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto shadow-xl flex flex-col">
             <div className="flex justify-between items-start gap-4 p-6 border-b border-slate-100 shrink-0">
               <div>
                 <h2 className="font-bold text-base text-slate-800">{modalEmployee.name}</h2>
@@ -236,33 +345,46 @@ export function FitToWorkWidget({ role }: { role: Role }) {
               </button>
             </div>
 
-            <div className="p-6 space-y-4 overflow-y-auto flex-1">
-              <div className="space-y-2">
-                {CHECKLIST_ITEMS.map((c) => (
-                  <label
-                    key={c.key}
-                    className={cn(
-                      "flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors",
-                      draft.items[c.key] ? "bg-emerald-50 border-emerald-200" : "bg-slate-50 border-slate-200"
-                    )}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draft.items[c.key] || false}
-                      onChange={(e) => setDraft((d) => ({ ...d, items: { ...d.items, [c.key]: e.target.checked } }))}
-                      className="w-4 h-4 mt-0.5 accent-emerald-600 cursor-pointer shrink-0"
-                    />
-                    <span className="text-xs font-medium text-slate-700">{c.label}</span>
-                  </label>
-                ))}
-              </div>
+            <div className="px-6 pt-4 shrink-0">
+              <span className="text-[10px] text-slate-400 font-medium block">
+                Centang kriteria yang <span className="font-bold text-rose-600">SEDANG DIALAMI</span> karyawan ini. Kalau ada satu saja yang dicentang, otomatis <span className="font-bold text-rose-600">Tidak Fit to Work</span>.
+              </span>
+            </div>
+
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              {CHECKLIST_CATEGORIES.map((cat) => (
+                <div key={cat.category}>
+                  <h4 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-100 pb-1.5 mb-2">
+                    {cat.category}
+                  </h4>
+                  <div className="space-y-1.5">
+                    {cat.items.map((c) => (
+                      <label
+                        key={c.key}
+                        className={cn(
+                          "flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors",
+                          draft.items[c.key] ? "bg-rose-50 border-rose-200" : "bg-slate-50 border-slate-200 hover:bg-slate-100"
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={draft.items[c.key] || false}
+                          onChange={(e) => setDraft((d) => ({ ...d, items: { ...d.items, [c.key]: e.target.checked } }))}
+                          className="w-4 h-4 mt-0.5 accent-rose-600 cursor-pointer shrink-0"
+                        />
+                        <span className={cn("text-xs font-medium", draft.items[c.key] ? "text-rose-800" : "text-slate-700")}>{c.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
 
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Catatan (Opsional)</label>
                 <textarea
                   value={draft.notes}
                   onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
-                  placeholder="Mis. keluhan kesehatan, tindak lanjut yang diperlukan..."
+                  placeholder="Mis. detail kondisi, tindak lanjut yang diperlukan..."
                   rows={2}
                   className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
                 />
@@ -280,13 +402,13 @@ export function FitToWorkWidget({ role }: { role: Role }) {
               </div>
 
               <div className={cn(
-                "rounded-lg px-3 py-2.5 text-xs font-bold flex items-center gap-2",
-                CHECKLIST_ITEMS.every((c) => draft.items[c.key]) ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"
+                "rounded-lg px-3 py-2.5 text-xs font-bold flex items-center gap-2 sticky bottom-0",
+                checkedCount === 0 ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"
               )}>
-                {CHECKLIST_ITEMS.every((c) => draft.items[c.key]) ? (
-                  <><CheckCircle2 className="w-4 h-4" /> Hasil: Fit to Work</>
+                {checkedCount === 0 ? (
+                  <><CheckCircle2 className="w-4 h-4" /> Hasil: Fit to Work - tidak ada kriteria yang dicentang</>
                 ) : (
-                  <><XCircle className="w-4 h-4" /> Hasil: Tidak Fit - belum semua kriteria terpenuhi</>
+                  <><XCircle className="w-4 h-4" /> Hasil: Tidak Fit to Work - {checkedCount} kriteria dicentang</>
                 )}
               </div>
             </div>

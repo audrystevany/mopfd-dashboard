@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { Manpower, Employee, KpiData, WarningLetter, InsuranceData, InvoiceData } from './types';
+import { Manpower, Employee, KpiData, WarningLetter, InsuranceData, InvoiceData, SalaryHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from './types';
 import { mockManpower, mockKpi, mockInsurance, mockInvoices } from './data';
 
 export type DailyAttendance = {
@@ -80,6 +80,42 @@ const mockEmployees: Employee[] = [
   },
 ];
 
+// Riwayat Gaji genesis: 1 record aktif per manpower yang sudah punya basicSalary,
+// jadi Riwayat Gaji tidak kosong dari awal untuk data yang sudah ada.
+const mockSalaryHistory: SalaryHistoryEntry[] = mockManpower
+  .filter((m) => !!m.basicSalary)
+  .map((m) => ({
+    id: `SAL-${m.id}-001`,
+    manpowerId: m.id,
+    amount: m.basicSalary as number,
+    effectiveFrom: '2026-01-01',
+    effectiveTo: null,
+    isActive: true,
+    reason: 'Data gaji awal (migrasi sistem)',
+    changedBy: 'System',
+    changedAt: '2026-01-01T00:00:00.000Z',
+  }));
+
+// Riwayat Penempatan Proyek genesis: 1 record aktif per manpower untuk proyek mereka saat ini.
+const mockProjectHistory: ProjectPlacementEntry[] = mockManpower.map((m) => ({
+  id: `PLC-${m.id}-001`,
+  manpowerId: m.id,
+  project: m.project,
+  dateStart: '2026-01-01',
+  dateEnd: null,
+  isActive: true,
+}));
+
+// Riwayat Jabatan genesis: 1 record aktif per manpower untuk role mereka saat ini.
+const mockRoleHistory: RoleHistoryEntry[] = mockManpower.map((m) => ({
+  id: `ROL-${m.id}-001`,
+  manpowerId: m.id,
+  role: m.role,
+  dateStart: '2026-01-01',
+  dateEnd: null,
+  isActive: true,
+}));
+
 interface AppContextType {
   manpowerList: Manpower[];
   setManpowerList: React.Dispatch<React.SetStateAction<Manpower[]>>;
@@ -95,6 +131,14 @@ interface AppContextType {
   setInsuranceList: React.Dispatch<React.SetStateAction<InsuranceData[]>>;
   invoiceList: InvoiceData[];
   setInvoiceList: React.Dispatch<React.SetStateAction<InvoiceData[]>>;
+  salaryHistory: SalaryHistoryEntry[];
+  setSalaryHistory: React.Dispatch<React.SetStateAction<SalaryHistoryEntry[]>>;
+  projectHistory: ProjectPlacementEntry[];
+  setProjectHistory: React.Dispatch<React.SetStateAction<ProjectPlacementEntry[]>>;
+  roleHistory: RoleHistoryEntry[];
+  setRoleHistory: React.Dispatch<React.SetStateAction<RoleHistoryEntry[]>>;
+  fitToWorkRecords: FitToWorkEntry[];
+  setFitToWorkRecords: React.Dispatch<React.SetStateAction<FitToWorkEntry[]>>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -107,6 +151,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [warningLetters, setWarningLetters] = useState<WarningLetter[]>(mockWarningLetters);
   const [insuranceList, setInsuranceList] = useState<InsuranceData[]>(mockInsurance);
   const [invoiceList, setInvoiceList] = useState<InvoiceData[]>(mockInvoices);
+  const [salaryHistory, setSalaryHistory] = useState<SalaryHistoryEntry[]>(mockSalaryHistory);
+  const [projectHistory, setProjectHistory] = useState<ProjectPlacementEntry[]>(mockProjectHistory);
+  const [roleHistory, setRoleHistory] = useState<RoleHistoryEntry[]>(mockRoleHistory);
+  const [fitToWorkRecords, setFitToWorkRecords] = useState<FitToWorkEntry[]>([]);
 
   return (
     <AppContext.Provider value={{ 
@@ -123,7 +171,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       insuranceList,
       setInsuranceList,
       invoiceList,
-      setInvoiceList
+      setInvoiceList,
+      salaryHistory,
+      setSalaryHistory,
+      projectHistory,
+      setProjectHistory,
+      roleHistory,
+      setRoleHistory,
+      fitToWorkRecords,
+      setFitToWorkRecords
     }}>
       {children}
     </AppContext.Provider>

@@ -90,8 +90,8 @@ export default function App() {
   const [activeWorkspace, setActiveWorkspace] = useState<'overview' | 'operations' | 'finance' | 'governance' | 'export'>('overview');
   
   // Tab states inside workspaces
-  const [operationsTab, setOperationsTab] = useState<'database-karyawan'|'base' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work'>('base');
-  const [financeTab, setFinanceTab] = useState<'salary' | 'projection' | 'compliance' | 'invoice'>('salary');
+  const [operationsTab, setOperationsTab] = useState<'database-karyawan' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work'>('database-karyawan');
+  const [financeTab, setFinanceTab] = useState<'base' | 'salary' | 'projection' | 'compliance' | 'invoice'>('base');
   const [salarySubTab, setSalarySubTab] = useState<'bulanan' | 'harian' | 'mandays-payroll'>('bulanan');
   const [governanceTab, setGovernanceTab] = useState<'chart' | 'rbac'>('chart');
 
@@ -147,18 +147,18 @@ export default function App() {
   // Auto adjusting workspace when changing role if active subtab is locked
   useEffect(() => {
     if (activeWorkspace === 'operations') {
-      if (operationsTab === 'base' && !hasAccess('m11')) {
-        setOperationsTab('attendance');
-      }
+      // (tidak ada lagi tab 'base' di sini - sudah dipindah ke Finance)
     } else if (activeWorkspace === 'finance') {
       const allowedFinanceTabs = [
+        { id: 'base' as const, mid: 'm11' },
         { id: 'salary' as const, mid: 'm3' },
         { id: 'projection' as const, mid: 'm5' },
         { id: 'compliance' as const, mid: 'm6' },
         { id: 'invoice' as const, mid: 'm7' }
       ].filter(t => hasAccess(t.mid));
-      
-      if (allowedFinanceTabs.length > 0 && !hasAccess(financeTab === 'salary' ? 'm3' : financeTab === 'projection' ? 'm5' : financeTab === 'compliance' ? 'm6' : 'm7')) {
+
+      const currentMid = financeTab === 'base' ? 'm11' : financeTab === 'salary' ? 'm3' : financeTab === 'projection' ? 'm5' : financeTab === 'compliance' ? 'm6' : 'm7';
+      if (allowedFinanceTabs.length > 0 && !hasAccess(currentMid)) {
         setFinanceTab(allowedFinanceTabs[0].id);
       }
     }
@@ -594,7 +594,7 @@ export default function App() {
 
                               <div className="space-y-3">
                                 <button 
-                                  onClick={() => { setActiveWorkspace('operations'); setOperationsTab('base'); }}
+                                  onClick={() => { setActiveWorkspace('finance'); setFinanceTab('base'); }}
                                   className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
                                 >
                                   <div>
@@ -678,18 +678,6 @@ export default function App() {
                         </button>
                       )}
           
-                      {hasAccess('m11') && (
-                        <button
-                          onClick={() => setOperationsTab('base')}
-                          className={cn(
-                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
-                            operationsTab === 'base' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
-                          )}
-                        >
-                          💵 Basis Data Payroll (Gaji Pokok & Rate)
-                        </button>
-                      )}
-                      
                       {hasAccess('m1') && (
                         <button
                           onClick={() => setOperationsTab('attendance')}
@@ -752,16 +740,6 @@ export default function App() {
                       </div>
                     )}
 
-                    {operationsTab === 'base' && (
-                      <div>
-                        {hasAccess('m11') ? (
-                          <BaseDataManpowerWidget role={role} detailed={true} />
-                        ) : (
-                          renderRbacShield('Basis Data Manpower', 'Akses modul basis data master manpower (yang berisi info nominal gaji pokok, rate tunjangan harian, dan rate lembur/jam) dibatasi hanya untuk level Direktur, HR, dan Super Admin guna menjamin kerahasiaan gaji.')
-                        )}
-                      </div>
-                    )}
-
                     {operationsTab === 'attendance' && (
                       <div>
                         {hasAccess('m1') ? (
@@ -817,6 +795,18 @@ export default function App() {
                     
                     {/* Inner workspace subtabs */}
                     <div className="flex border-b border-slate-200/80 gap-6 overflow-x-auto scrollbar-hide">
+                      {hasAccess('m11') && (
+                        <button
+                          onClick={() => setFinanceTab('base')}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            financeTab === 'base' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                          💵 Basis Data Payroll (Gaji Pokok & Rate)
+                        </button>
+                      )}
+
                       {hasAccess('m3') && (
                         <button
                           onClick={() => setFinanceTab('salary')}
@@ -867,6 +857,16 @@ export default function App() {
                     </div>
 
                     {/* Rendering the appropriate finance component */}
+                    {financeTab === 'base' && (
+                      <div>
+                        {hasAccess('m11') ? (
+                          <BaseDataManpowerWidget role={role} detailed={true} />
+                        ) : (
+                          renderRbacShield('Basis Data Manpower', 'Akses modul basis data master manpower (yang berisi info nominal gaji pokok, rate tunjangan harian, dan rate lembur/jam) dibatasi hanya untuk level Direktur, HR, dan Super Admin guna menjamin kerahasiaan gaji.')
+                        )}
+                      </div>
+                    )}
+
                     {financeTab === 'salary' && (
                       <div>
                         {hasAccess('m3') ? (

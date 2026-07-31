@@ -90,6 +90,9 @@ const getEmployeeType = (m: Manpower): 'Harian' | 'Bulanan' => m.employeeType ??
 
 const STATUS_OPTIONS: Array<'Hadir' | 'Cuti' | 'Tidak Hadir'> = ['Hadir', 'Cuti', 'Tidak Hadir'];
 
+// Opsi jam overtime: 0 (tidak ada), lalu 1, 1.5, 2, 2.5, ... sampai 12
+const OVERTIME_OPTIONS: number[] = [0, ...Array.from({ length: 23 }, (_, i) => 1 + i * 0.5)];
+
 const statusBadgeClass = (status: string) => cn(
   "px-2.5 py-1 rounded text-[10px] font-bold inline-block",
   status === 'Hadir' && "bg-emerald-100 text-emerald-800",
@@ -177,7 +180,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("Semua");
-  const [shiftFilter, setShiftFilter] = useState<'Semua' | 'Pagi' | 'Siang'>('Semua');
+  const [shiftFilter, setShiftFilter] = useState<'Semua' | 'Pagi' | 'Siang' | 'Pagi & Siang'>('Semua');
   const [notification, setNotification] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   const triggerNotification = (text: string, type: 'success' | 'error' = 'success') => {
@@ -189,81 +192,75 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   const activeEmployeeType: 'Harian' | 'Bulanan' = viewMode === 'bulanan' ? 'Bulanan' : 'Harian';
 
   const currentData = selectedDate ? history.find(h => h.date === selectedDate) : (history.length > 0 ? history[0] : null);
-  const currentRecords = (currentData?.records || []).filter(m => {
-    if (!selectedProject) return true;
-    if (m.project !== selectedProject) return false;
-    if (selectedDate && viewMode !== 'rekap') return getEmployeeType(m) === activeEmployeeType;
-    return true;
-  });
+
+  // Saat lagi Kelola Absensi tanggal tertentu (bukan mini-widget/rekap), tampilkan
+  // OTOMATIS seluruh roster karyawan proyek ini (sesuai tipe Harian/Bulanan aktif) -
+  // digabung sama data yang udah pernah diisi utk tanggal itu (kalau ada). Jadi admin
+  // nggak perlu tambah/hapus karyawan manual lagi - tinggal atur status per orang.
+  const currentRecords = (selectedDate && selectedProject && viewMode !== 'rekap')
+    ? manpowerList
+        .filter(m => m.project === selectedProject && getEmployeeType(m) === activeEmployeeType)
+        .map(m => {
+          const override = currentData?.records.find(r => r.id === m.id);
+          if (override) return override;
+          return {
+            ...m,
+            status: 'Hadir' as const,
+            shift: activeEmployeeType === 'Harian' ? ('Pagi' as const) : undefined,
+            overtimeHours: 0,
+          };
+        })
+    : (currentData?.records || []).filter(m => {
+        if (!selectedProject) return true;
+        if (m.project !== selectedProject) return false;
+        return true;
+      });
 
   const absensiCounts: Record<string, number> = { 'Hadir': 0, 'Cuti': 0, 'Tidak Hadir': 0 };
   currentRecords.forEach(m => {
     if (absensiCounts[m.status] !== undefined) absensiCounts[m.status]++;
   });
 
+  // Upsert: kalau record buat orang ini di tanggal tsb belum ada di history (karena
+  // tadinya cuma "virtual" dari roster), otomatis dibuatkan sekalian pas statusnya diubah.
   const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Cuti' | 'Tidak Hadir') => {
     if (!selectedDate) return;
-    setHistory(prev => prev.map(h => h.date === selectedDate
-      ? { ...h, records: h.records.map(m => m.id === id ? { ...m, status: nextStatus } : m) }
-      : h));
-    triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`);
-  };
-
-  // Karyawan proyek ini yang BELUM ada di absensi tanggal yang sedang dikelola (selectedDate) -> bisa ditambah
-  const availableToAddForDate = (selectedProject && selectedDate)
-    ? manpowerList.filter(m => m.project === selectedProject && !currentRecords.some(r => r.id === m.id))
-    : [];
-
-  const [addFormOpen, setAddFormOpen] = useState(false);
-  const [addEmployeeId, setAddEmployeeId] = useState("");
-  const [employeeSearchQuery, setEmployeeSearchQuery] = useState("");
-  const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState(false);
-
-  const filteredAvailableToAdd = availableToAddForDate.filter(m => {
-    const q = employeeSearchQuery.toLowerCase();
-    return q === "" || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.role.toLowerCase().includes(q);
-  });
-  const [addShift, setAddShift] = useState<'Pagi' | 'Siang'>('Pagi');
-
-  // Tambahkan 1 karyawan ke TANGGAL yang sedang dikelola saja (bukan seluruh periode) - soalnya
-  // terutama karyawan Harian belum tentu masuk tiap hari, jadi ditambahkan per-tanggal saat dibutuhkan.
-  const handleAddEmployeeToDate = () => {
-    if (!selectedProject || !selectedDate || !addEmployeeId) return;
-    const emp = manpowerList.find(m => m.id === addEmployeeId && m.project === selectedProject);
-    if (!emp) return;
-    if (currentRecords.some(r => r.id === addEmployeeId)) {
-      triggerNotification(`${emp.name} sudah ada di absensi tanggal ini.`, 'error');
-      return;
-    }
-    const newRecord: Manpower = {
-      ...emp,
-      employeeType: activeEmployeeType,
-      status: 'Hadir',
-      shift: activeEmployeeType === 'Harian' ? addShift : undefined,
-      overtimeHours: 0,
-    };
+    const person = currentRecords.find(m => m.id === id);
+    if (!person) return;
     setHistory(prev => {
       const idx = prev.findIndex(h => h.date === selectedDate);
       if (idx >= 0) {
+        const exists = prev[idx].records.some(m => m.id === id);
+        const records = exists
+          ? prev[idx].records.map(m => m.id === id ? { ...m, status: nextStatus } : m)
+          : [...prev[idx].records, { ...person, status: nextStatus }];
         const next = [...prev];
-        next[idx] = { ...next[idx], records: [...next[idx].records, newRecord] };
+        next[idx] = { ...next[idx], records };
         return next;
       }
-      return [...prev, { date: selectedDate, records: [newRecord] }].sort((a, b) => b.date.localeCompare(a.date));
+      return [...prev, { date: selectedDate, records: [{ ...person, status: nextStatus }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
-    triggerNotification(`${emp.name} berhasil ditambahkan ke absensi tanggal ${new Date(selectedDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'long' })}.`);
-    setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false);
-    setAddShift('Pagi');
-    setAddFormOpen(false);
+    triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`);
   };
 
-  // Hapus karyawan dari absensi tanggal ini (buat koreksi kalau salah tambah)
-  const handleRemoveEmployeeFromDate = (id: string, name: string) => {
+  const handleOvertimeChange = (id: string, hours: number) => {
     if (!selectedDate) return;
-    setHistory(prev => prev.map(h => h.date === selectedDate
-      ? { ...h, records: h.records.filter(m => m.id !== id) }
-      : h));
-    triggerNotification(`${name} dihapus dari absensi tanggal ini.`);
+    const person = currentRecords.find(m => m.id === id);
+    if (!person) return;
+    setHistory(prev => {
+      const idx = prev.findIndex(h => h.date === selectedDate);
+      if (idx >= 0) {
+        const exists = prev[idx].records.some(m => m.id === id);
+        const records = exists
+          ? prev[idx].records.map(m => m.id === id ? { ...m, overtimeHours: hours } : m)
+          : [...prev[idx].records, { ...person, overtimeHours: hours }];
+        const next = [...prev];
+        next[idx] = { ...next[idx], records };
+        return next;
+      }
+      return [...prev, { date: selectedDate, records: [{ ...person, overtimeHours: hours }] }].sort((a, b) => b.date.localeCompare(a.date));
+    });
+    triggerNotification(`Overtime berhasil diubah menjadi ${hours} jam`);
   };
 
   // Filtering untuk halaman Kelola Absensi
@@ -427,8 +424,6 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                             setPeriod(getPeriodForDate(todayStr));
                             setExpandedRekapId(null);
                             setRekapType('Harian');
-                            setAddFormOpen(false);
-                            setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false);
                           }}
                           className="px-3 py-1.5 bg-slate-900 text-white rounded text-[10px] font-bold hover:bg-slate-800 transition-colors"
                         >
@@ -442,7 +437,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             </table>
           </div>
         </Card>
-      ) : selectedDate === null ? (
+      ) : (
         <Card>
           <div className="mb-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
             <div>
@@ -468,7 +463,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
               <div className="flex items-center bg-slate-100 rounded-lg p-1">
                 <button
                   type="button"
-                  onClick={() => { setViewMode('harian'); setAddFormOpen(false); setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false); }}
+                  onClick={() => { setViewMode('harian'); setSelectedDate(null); }}
                   className={cn(
                     "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
                     viewMode === 'harian' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -478,7 +473,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setViewMode('bulanan'); setAddFormOpen(false); setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false); }}
+                  onClick={() => { setViewMode('bulanan'); setSelectedDate(null); }}
                   className={cn(
                     "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
                     viewMode === 'bulanan' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -488,7 +483,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setViewMode('rekap'); setAddFormOpen(false); setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false); }}
+                  onClick={() => { setViewMode('rekap'); setSelectedDate(null); }}
                   className={cn(
                     "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
                     viewMode === 'rekap' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -500,16 +495,16 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             </div>
           </div>
 
-          {/* Navigator periode payroll (tidak ada tombol generate/tambah di sini - itu ada di dalam Kelola Absensi per tanggal) */}
+          {/* Navigator periode payroll (tidak ada tombol generate/tambah di sini - itu ada di dalam dropdown Kelola Absensi per tanggal) */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-5">
-            <PeriodNavigator period={period} onChange={setPeriod} />
+            <PeriodNavigator period={period} onChange={(p) => { setPeriod(p); setSelectedDate(null); }} />
             {viewMode !== 'rekap' && (
-              <span className="text-[10px] text-slate-400 font-medium">Klik "Kelola Absensi" pada tanggal tertentu untuk menambahkan karyawan di hari itu.</span>
+              <span className="text-[10px] text-slate-400 font-medium">Klik "Kelola Absensi" pada tanggal tertentu untuk buka/tutup detail hari itu langsung di sini.</span>
             )}
           </div>
 
           {viewMode !== 'rekap' ? (
-            /* ================= Tab Harian / Bulanan: ringkasan per tanggal ================= */
+            /* ================= Tab Harian / Bulanan: ringkasan per tanggal + dropdown Kelola Absensi inline ================= */
             <div className="overflow-x-auto border border-slate-100 rounded-xl">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -523,25 +518,181 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                   </tr>
                 </thead>
                 <tbody className="text-xs font-medium divide-y divide-slate-100">
-                  {periodDatesSummary.map(d => (
-                    <tr key={d.date} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="py-3 px-4 font-mono font-bold text-slate-800">
-                        {new Date(d.date).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-                      </td>
-                      <td className="py-3 px-4 text-center font-bold text-slate-700">{d.total}</td>
-                      <td className="py-3 px-4 text-center font-bold text-emerald-600">{d.hadir}</td>
-                      <td className="py-3 px-4 text-center font-bold text-amber-600">{d.cuti}</td>
-                      <td className="py-3 px-4 text-center font-bold text-rose-600">{d.tidakHadir}</td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          onClick={() => { setSelectedDate(d.date); setSearchQuery(""); setStatusFilter("Semua"); setShiftFilter("Semua"); setAddFormOpen(false); setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false); }}
-                          className="px-3 py-1.5 bg-blue-600 text-white rounded text-[10px] font-bold hover:bg-blue-700 transition-colors"
-                        >
-                          Kelola Absensi
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {periodDatesSummary.map(d => {
+                    const isOpen = selectedDate === d.date;
+                    return (
+                      <React.Fragment key={d.date}>
+                        <tr className={cn("hover:bg-slate-50/50 transition-colors", isOpen && "bg-blue-50/40")}>
+                          <td className="py-3 px-4 font-mono font-bold text-slate-800">
+                            {new Date(d.date).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                          </td>
+                          <td className="py-3 px-4 text-center font-bold text-slate-700">{d.total}</td>
+                          <td className="py-3 px-4 text-center font-bold text-emerald-600">{d.hadir}</td>
+                          <td className="py-3 px-4 text-center font-bold text-amber-600">{d.cuti}</td>
+                          <td className="py-3 px-4 text-center font-bold text-rose-600">{d.tidakHadir}</td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              onClick={() => {
+                                if (isOpen) {
+                                  setSelectedDate(null);
+                                } else {
+                                  setSelectedDate(d.date);
+                                  setSearchQuery(""); setStatusFilter("Semua"); setShiftFilter("Semua");
+                                }
+                              }}
+                              className={cn(
+                                "inline-flex items-center gap-1 px-3 py-1.5 rounded text-[10px] font-bold transition-colors",
+                                isOpen ? "bg-slate-900 text-white hover:bg-slate-800" : "bg-blue-600 text-white hover:bg-blue-700"
+                              )}
+                            >
+                              {isOpen ? <>Tutup <ChevronUp className="w-3 h-3" /></> : <>Kelola Absensi <ChevronDown className="w-3 h-3" /></>}
+                            </button>
+                          </td>
+                        </tr>
+
+                        {isOpen && (
+                          <tr>
+                            <td colSpan={6} className="p-0 bg-slate-50/60">
+                              <div className="p-4">
+                                {/* Ringkasan singkat status kehadiran hari ini */}
+                                <div className="flex flex-wrap items-center gap-3 mb-3">
+                                  {chartData.map(item => (
+                                    <span key={item.status} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full"
+                                        style={{ backgroundColor: STATUS_COLORS[item.status as keyof typeof STATUS_COLORS] || '#ccc' }}
+                                      />
+                                      {item.status}: <span className="text-slate-900">{item.count}</span>
+                                    </span>
+                                  ))}
+                                </div>
+
+                                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3">
+                                  <div className="relative w-full sm:max-w-xs">
+                                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                                    <input
+                                      type="text"
+                                      placeholder="Cari nama, ID, jabatan..."
+                                      value={searchQuery}
+                                      onChange={(e) => setSearchQuery(e.target.value)}
+                                      className="pl-9 pr-4 py-1.5 w-full bg-white border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-medium placeholder:text-slate-400"
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                                    {viewMode === 'harian' && (
+                                      <div className="flex items-center space-x-1.5">
+                                        <Filter className="w-3.5 h-3.5 text-slate-400 hidden xs:block" />
+                                        <select
+                                          value={shiftFilter}
+                                          onChange={(e) => setShiftFilter(e.target.value as any)}
+                                          className="bg-white border border-slate-200 text-slate-600 text-xs rounded p-1.5 focus:outline-none font-bold cursor-pointer"
+                                        >
+                                          <option value="Semua">Semua Shift</option>
+                                          <option value="Pagi">Pagi</option>
+                                          <option value="Siang">Siang</option>
+                                          <option value="Pagi & Siang">Pagi & Siang</option>
+                                        </select>
+                                      </div>
+                                    )}
+                                    <select
+                                      value={statusFilter}
+                                      onChange={(e) => setStatusFilter(e.target.value)}
+                                      className="bg-white border border-slate-200 text-slate-600 text-xs rounded p-1.5 focus:outline-none font-bold cursor-pointer"
+                                    >
+                                      <option value="Semua">Semua Status</option>
+                                      <option value="Hadir">Hadir</option>
+                                      <option value="Cuti">Cuti</option>
+                                      <option value="Tidak Hadir">Tidak Hadir</option>
+                                    </select>
+                                  </div>
+                                </div>
+
+                                <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
+                                  <table className="w-full text-left border-collapse">
+                                    <thead>
+                                      <tr className="bg-slate-100 border-b border-slate-200 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
+                                        <th className="py-2.5 px-3">ID</th>
+                                        <th className="py-2.5 px-3">Nama Manpower</th>
+                                        <th className="py-2.5 px-3">Role</th>
+                                        {viewMode === 'harian' && <th className="py-2.5 px-3 text-center">Shift</th>}
+                                        <th className="py-2.5 px-3 text-center">Status</th>
+                                        <th className="py-2.5 px-3 text-center">Overtime</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="text-[11px] font-medium divide-y divide-slate-100">
+                                      {filteredList.length === 0 ? (
+                                        <tr>
+                                          <td colSpan={viewMode === 'harian' ? 6 : 5} className="py-8 text-center text-slate-400 font-medium">
+                                            Belum ada karyawan {activeEmployeeType.toLowerCase()} yang terdaftar di proyek ini.
+                                          </td>
+                                        </tr>
+                                      ) : (
+                                        filteredList.map((m) => (
+                                          <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
+                                            <td className="py-2 px-3 font-mono font-bold text-slate-400 text-[10px]">{m.id}</td>
+                                            <td className="py-2 px-3">
+                                              <span className="font-bold text-slate-800 block">{m.name}</span>
+                                              {(() => {
+                                                const discipline = getActiveDisciplineStatus(m, warningLetters);
+                                                return discipline ? (
+                                                  <span className={cn(disciplineBadgeClass(discipline.type), "mt-1")}>{discipline.type}</span>
+                                                ) : null;
+                                              })()}
+                                            </td>
+                                            <td className="py-2 px-3">
+                                              <span className="text-slate-700 block">{m.role}</span>
+                                            </td>
+                                            {viewMode === 'harian' && (
+                                              <td className="py-2 px-3 text-center">
+                                                <span className="px-2.5 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-600">{m.shift}</span>
+                                              </td>
+                                            )}
+                                            <td className="py-2 px-3 text-center">
+                                              <select
+                                                value={m.status}
+                                                onChange={(e) => handleStatusChange(m.id, e.target.value as any)}
+                                                className={cn(
+                                                  "px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm",
+                                                  m.status === 'Hadir' && "bg-emerald-100 text-emerald-800",
+                                                  m.status === 'Cuti' && "bg-amber-100 text-amber-800",
+                                                  m.status === 'Tidak Hadir' && "bg-rose-100 text-rose-800"
+                                                )}
+                                              >
+                                                {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
+                                              </select>
+                                            </td>
+                                            <td className="py-2 px-3 text-center">
+                                              <select
+                                                value={m.overtimeHours || 0}
+                                                onChange={(e) => handleOvertimeChange(m.id, parseFloat(e.target.value))}
+                                                className={cn(
+                                                  "px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm",
+                                                  (m.overtimeHours || 0) > 0 ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-500"
+                                                )}
+                                              >
+                                                {OVERTIME_OPTIONS.map(h => (
+                                                  <option key={h} value={h}>{h === 0 ? '0 (Tidak ada)' : `${h} jam`}</option>
+                                                ))}
+                                              </select>
+                                            </td>
+                                          </tr>
+                                        ))
+                                      )}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <div className="flex items-center justify-between mt-2 text-[10px] text-slate-400 font-mono font-medium">
+                                  <span>Menampilkan {filteredList.length} dari {currentRecords.length} manpower</span>
+                                  <span>Live Sync Active</span>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -668,279 +819,6 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             </div>
           )}
         </Card>
-      ) : (
-        /* ================= Halaman Kelola Absensi (per tanggal) ================= */
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <Card className="lg:col-span-1 h-fit">
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <button
-                  onClick={() => { setSelectedDate(null); setAddFormOpen(false); setAddEmployeeId(""); setEmployeeSearchQuery(""); setEmployeeDropdownOpen(false); }}
-                  className="flex items-center gap-1 text-[10px] text-slate-500 font-bold hover:text-slate-900 transition-colors mb-2"
-                >
-                  <ArrowLeft className="w-3 h-3" />
-                  Kembali ke Daftar Tanggal
-                </button>
-                <CardTitle className="mb-0">Summary Absensi {activeEmployeeType}</CardTitle>
-                <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">{new Date(selectedDate).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
-              </div>
-            </div>
-
-            <div className="h-48 mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={chartData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={70}
-                    paddingAngle={5}
-                    dataKey="count"
-                    nameKey="status"
-                  >
-                    {chartData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={STATUS_COLORS[entry.status as keyof typeof STATUS_COLORS] || COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip formatter={(value) => `${value} orang`} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="space-y-3 mt-4 border-t border-slate-100 pt-4">
-              {chartData.map(item => {
-                const pct = total > 0 ? Math.round(((item.count as number) / total) * 100) : 0;
-                return (
-                  <div key={item.status} className="flex items-center justify-between">
-                    <div className="flex items-center">
-                      <span
-                        className="w-3 h-3 rounded-full mr-2"
-                        style={{ backgroundColor: STATUS_COLORS[item.status as keyof typeof STATUS_COLORS] || '#ccc' }}
-                      />
-                      <span className="text-xs font-semibold text-slate-700">{item.status}</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-xs font-bold text-slate-900">{item.count} org</span>
-                      <span className="text-[10px] text-slate-400 font-mono ml-2">({pct}%)</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-
-          <Card className="lg:col-span-2">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4 mb-4 gap-3">
-              <div>
-                <CardTitle className="mb-0">Kelola Absensi {activeEmployeeType}</CardTitle>
-                <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Live Update Data - {selectedProject}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAddFormOpen(o => !o)}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors shadow-sm bg-blue-600 hover:bg-blue-700 text-white shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" /> Tambah Karyawan
-              </button>
-            </div>
-
-            {/* Form tambah karyawan untuk tanggal ini saja: cari & pilih dari roster proyek, shift kalau Harian */}
-            {addFormOpen && (
-              <div className="flex flex-col sm:flex-row sm:items-end gap-3 bg-slate-50 border border-slate-100 rounded-lg px-4 py-3 mb-4">
-                <div className="relative flex flex-col gap-1 flex-1 min-w-[220px]">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Karyawan (dari {selectedProject})</label>
-                  <div className="relative">
-                    <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
-                    <input
-                      type="text"
-                      value={employeeSearchQuery}
-                      onChange={(e) => { setEmployeeSearchQuery(e.target.value); setAddEmployeeId(""); setEmployeeDropdownOpen(true); }}
-                      onFocus={() => setEmployeeDropdownOpen(true)}
-                      onBlur={() => setTimeout(() => setEmployeeDropdownOpen(false), 150)}
-                      placeholder="Cari nama, ID, atau role..."
-                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-700"
-                    />
-                  </div>
-                  {employeeDropdownOpen && (
-                    <div className="absolute top-full left-0 right-0 mt-1 z-10 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-                      {filteredAvailableToAdd.length === 0 ? (
-                        <div className="px-3 py-2.5 text-[11px] text-slate-400">
-                          {availableToAddForDate.length === 0
-                            ? `Semua karyawan ${activeEmployeeType.toLowerCase()} di proyek ini sudah ada di tanggal ini.`
-                            : 'Tidak ada karyawan yang cocok dengan pencarian.'}
-                        </div>
-                      ) : (
-                        filteredAvailableToAdd.map(m => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setAddEmployeeId(m.id);
-                              setEmployeeSearchQuery(`${m.name} (${m.role})`);
-                              setEmployeeDropdownOpen(false);
-                            }}
-                            className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 border-b border-slate-50 last:border-0 transition-colors"
-                          >
-                            <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                              {m.name}
-                              {(() => {
-                                const discipline = getActiveDisciplineStatus(m, warningLetters);
-                                return discipline ? <span className={disciplineBadgeClass(discipline.type)}>{discipline.type}</span> : null;
-                              })()}
-                            </span>
-                            <span className="text-[10px] text-slate-400">{m.id} · {m.role}</span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {viewMode === 'harian' && (
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Shift</label>
-                    <select
-                      value={addShift}
-                      onChange={(e) => setAddShift(e.target.value as 'Pagi' | 'Siang')}
-                      className="bg-white border border-slate-200 text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-700"
-                    >
-                      <option value="Pagi">Pagi</option>
-                      <option value="Siang">Siang</option>
-                    </select>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleAddEmployeeToDate}
-                  disabled={!addEmployeeId}
-                  className={cn(
-                    "px-4 py-1.5 text-xs font-bold rounded-lg transition-colors shadow-sm",
-                    !addEmployeeId ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                  )}
-                >
-                  Tambahkan
-                </button>
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
-              <div className="relative w-full sm:max-w-xs">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Cari nama, ID, jabatan..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 pr-4 py-1.5 w-full bg-slate-50 border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-medium placeholder:text-slate-400"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                {viewMode === 'harian' && (
-                  <div className="flex items-center space-x-1.5">
-                    <Filter className="w-3.5 h-3.5 text-slate-400 hidden xs:block" />
-                    <select
-                      value={shiftFilter}
-                      onChange={(e) => setShiftFilter(e.target.value as any)}
-                      className="bg-slate-50 border border-slate-200 text-slate-600 text-xs rounded p-1.5 focus:outline-none font-bold cursor-pointer"
-                    >
-                      <option value="Semua">Semua Shift</option>
-                      <option value="Pagi">Pagi</option>
-                      <option value="Siang">Siang</option>
-                    </select>
-                  </div>
-                )}
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 text-slate-600 text-xs rounded p-1.5 focus:outline-none font-bold cursor-pointer"
-                >
-                  <option value="Semua">Semua Status</option>
-                  <option value="Hadir">Hadir</option>
-                  <option value="Cuti">Cuti</option>
-                  <option value="Tidak Hadir">Tidak Hadir</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-100 rounded-xl">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">ID</th>
-                    <th className="py-3 px-4">Nama Manpower</th>
-                    <th className="py-3 px-4">Role</th>
-                    {viewMode === 'harian' && <th className="py-3 px-4 text-center">Shift</th>}
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="text-xs font-medium divide-y divide-slate-100">
-                  {filteredList.length === 0 ? (
-                    <tr>
-                      <td colSpan={viewMode === 'harian' ? 6 : 5} className="py-10 text-center text-slate-400 font-medium">
-                        Belum ada karyawan di tanggal ini. Klik "Tambah Karyawan" di atas untuk menambahkan.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredList.map((m) => (
-                      <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-3 px-4 font-mono font-bold text-slate-400 text-[10px]">{m.id}</td>
-                        <td className="py-3 px-4">
-                          <span className="font-bold text-slate-800 block">{m.name}</span>
-                          {(() => {
-                            const discipline = getActiveDisciplineStatus(m, warningLetters);
-                            return discipline ? (
-                              <span className={cn(disciplineBadgeClass(discipline.type), "mt-1")}>{discipline.type}</span>
-                            ) : null;
-                          })()}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="text-slate-700 block">{m.role}</span>
-                        </td>
-                        {viewMode === 'harian' && (
-                          <td className="py-3 px-4 text-center">
-                            <span className="px-2.5 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-600">{m.shift}</span>
-                          </td>
-                        )}
-                        <td className="py-3 px-4 text-center">
-                          <select
-                            value={m.status}
-                            onChange={(e) => handleStatusChange(m.id, e.target.value as any)}
-                            className={cn(
-                              "px-2.5 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 font-sans cursor-pointer outline-none shadow-sm",
-                              m.status === 'Hadir' && "bg-emerald-100 text-emerald-800",
-                              m.status === 'Cuti' && "bg-amber-100 text-amber-800",
-                              m.status === 'Tidak Hadir' && "bg-rose-100 text-rose-800"
-                            )}
-                          >
-                            {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-                          </select>
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => handleRemoveEmployeeFromDate(m.id, m.name)}
-                            className="text-[10px] font-bold text-rose-500 hover:text-rose-700 hover:underline transition-colors"
-                          >
-                            Hapus
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex items-center justify-between mt-4 text-[11px] text-slate-400 font-mono font-medium">
-              <span>Menampilkan {filteredList.length} dari {currentRecords.length} manpower</span>
-              <span>Live Sync Active</span>
-            </div>
-          </Card>
-        </div>
       )}
     </div>
   );

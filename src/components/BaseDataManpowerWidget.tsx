@@ -2,17 +2,19 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users, Search, Edit2, Check, X, Plus, Filter,
   Coins, Download, AlertCircle, CheckCircle2, Trash2,
-  XCircle, Settings, UserPlus, UserCheck
+  XCircle, Settings, UserPlus, UserCheck, History, Clock
 } from 'lucide-react';
 import { Card, CardTitle } from './Card';
-import { Role, Manpower, Employee } from '../types';
+import { Role, Manpower, Employee, SalaryHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry } from '../types';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
 
 export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: { role: Role; detailed?: boolean; onNavigate?: () => void }) {
   // employees = master data (Database Karyawan) -> single source of truth
   // manpowerList = data payroll/finansial yang berelasi 1:1 ke employees via id
-  const { manpowerList, setManpowerList, employees, setEmployees } = useAppContext();
+  // salaryHistory = riwayat gaji per-manpower dengan effective date (terpisah dari
+  // manpowerList supaya histori tidak pernah tertimpa/terhapus saat gaji berubah)
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory } = useAppContext();
 
   useEffect(() => {
     loadManpower();
@@ -44,16 +46,107 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   // Inline editing state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<{
-    basicSalary: number;
     overtimeRate: number;
     role: string;
     project: string;
   }>({
-    basicSalary: 0,
     overtimeRate: 0,
     role: "",
     project: ""
   });
+
+  // ------------------------------------------------------------------
+  // RIWAYAT GAJI (Salary History) - effective-dated, terpisah dari manpowerList.
+  // ------------------------------------------------------------------
+  const [riwayatGajiId, setRiwayatGajiId] = useState<string | null>(null);
+  const [showUbahGajiForm, setShowUbahGajiForm] = useState(false);
+  const [ubahGajiForm, setUbahGajiForm] = useState({ amount: "", effectiveFrom: "", reason: "" });
+  const [ubahGajiError, setUbahGajiError] = useState("");
+
+  const addDaysStr = (dateStr: string, n: number) => {
+    const d = new Date(dateStr);
+    d.setDate(d.getDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const toTodayStr = () => new Date().toISOString().slice(0, 10);
+
+  const getActiveSalaryEntry = (manpowerId: string): SalaryHistoryEntry | null =>
+    salaryHistory.find((s) => s.manpowerId === manpowerId && s.isActive) || null;
+
+  const getSalaryHistoryFor = (manpowerId: string): SalaryHistoryEntry[] =>
+    [...salaryHistory]
+      .filter((s) => s.manpowerId === manpowerId)
+      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
+
+  const openRiwayatGaji = (manpowerId: string) => {
+    setRiwayatGajiId(manpowerId);
+    setShowUbahGajiForm(false);
+    setUbahGajiError("");
+    setUbahGajiForm({ amount: "", effectiveFrom: "", reason: "" });
+  };
+
+  // Simpan perubahan gaji: tutup record aktif lama (effective_to = H-1 dari tanggal
+  // mulai baru, is_active=false), lalu buat record baru is_active=true. Riwayat lama
+  // TIDAK PERNAH diupdate/dihapus nominalnya - cuma status & effective_to yang berubah.
+  const handleSubmitUbahGaji = () => {
+    if (!riwayatGajiId) return;
+    setUbahGajiError("");
+
+    const amount = parseInt(ubahGajiForm.amount, 10);
+    if (!amount || amount <= 0) {
+      setUbahGajiError("Nominal gaji baru wajib diisi dan harus lebih dari 0.");
+      return;
+    }
+    if (!ubahGajiForm.effectiveFrom) {
+      setUbahGajiError("Tanggal mulai berlaku wajib diisi.");
+      return;
+    }
+
+    const activeEntry = getActiveSalaryEntry(riwayatGajiId);
+    const history = getSalaryHistoryFor(riwayatGajiId);
+
+    // Validasi: tanggal mulai baru tidak boleh bertabrakan dengan histori yang sudah ada
+    // (harus setelah effective_from record aktif saat ini, dan belum pernah dipakai).
+    if (activeEntry && ubahGajiForm.effectiveFrom <= activeEntry.effectiveFrom) {
+      setUbahGajiError(`Tanggal mulai berlaku harus SETELAH ${activeEntry.effectiveFrom} (tanggal mulai gaji yang sedang aktif).`);
+      return;
+    }
+    if (history.some((h) => h.effectiveFrom === ubahGajiForm.effectiveFrom)) {
+      setUbahGajiError("Sudah ada record gaji dengan tanggal mulai berlaku yang sama.");
+      return;
+    }
+
+    const nowIso = new Date().toISOString(); // catatan: idealnya waktu server, ini waktu klien (belum ada backend)
+    const changedBy = role; // proxy user yang sedang login (belum ada sistem akun individual)
+
+    setSalaryHistory((prev) => {
+      const next = prev.map((s) =>
+        s.manpowerId === riwayatGajiId && s.isActive
+          ? { ...s, isActive: false, effectiveTo: addDaysStr(ubahGajiForm.effectiveFrom, -1) }
+          : s
+      );
+      const newEntry: SalaryHistoryEntry = {
+        id: `SAL-${riwayatGajiId}-${Date.now()}`,
+        manpowerId: riwayatGajiId,
+        amount,
+        effectiveFrom: ubahGajiForm.effectiveFrom,
+        effectiveTo: null,
+        isActive: true,
+        reason: ubahGajiForm.reason || undefined,
+        changedBy,
+        changedAt: nowIso,
+      };
+      return [newEntry, ...next];
+    });
+
+    // Sinkronkan gaji aktif ke manpowerList juga, supaya modul lain yang masih baca
+    // m.basicSalary langsung (Slip Gaji, Proyeksi, dsb) tetap menampilkan nominal terbaru.
+    setManpowerList((prev) => prev.map((m) => (m.id === riwayatGajiId ? { ...m, basicSalary: amount } : m)));
+
+    setShowUbahGajiForm(false);
+    setUbahGajiForm({ amount: "", effectiveFrom: "", reason: "" });
+    triggerNotification("Gaji baru berhasil disimpan. Riwayat gaji sebelumnya tetap tersimpan utuh.");
+  };
 
   // Reference Data State
   const [availableRoles, setAvailableRoles] = useState<string[]>([
@@ -198,7 +291,6 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     const emp = employees.find((e) => e.id === m.id);
     setEditingId(m.id);
     setEditForm({
-      basicSalary: m.basicSalary || 0,
       overtimeRate: m.overtimeRate || 0,
       role: emp?.role ?? m.role,
       project: emp?.project ?? m.project
@@ -209,13 +301,51 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     setEditingId(null);
   };
 
+  // Cari tanggal terakhir karyawan tercatat kerja (status Hadir) di suatu proyek,
+  // berdasarkan absensi. Dipakai sebagai "tanggal terakhir kerja" saat karyawan pindah proyek.
+  const getLastWorkDate = (manpowerId: string, project: string): string | null => {
+    let last: string | null = null;
+    attendanceHistory.forEach((day) => {
+      const rec = day.records.find((r) => r.id === manpowerId && r.project === project && r.status === 'Hadir');
+      if (rec && (!last || day.date > last)) last = day.date;
+    });
+    return last;
+  };
+
+  // Begitu karyawan baru di-assign ke proyek, langsung masukin dia ke Absensi hari ini
+  // (status Hadir) - supaya admin nggak perlu klik "Tambah Karyawan" lagi di Absensi.
+  const addToTodayAttendance = (manpower: Manpower) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const record: Manpower = {
+      ...manpower,
+      status: 'Hadir',
+      shift: manpower.employeeType === 'Harian' ? 'Pagi' : undefined,
+      overtimeHours: 0,
+    };
+    setAttendanceHistory((prev) => {
+      const idx = prev.findIndex((h) => h.date === today);
+      if (idx >= 0) {
+        if (prev[idx].records.some((r) => r.id === manpower.id)) return prev;
+        const next = [...prev];
+        next[idx] = { ...next[idx], records: [...next[idx].records, record] };
+        return next;
+      }
+      return [...prev, { date: today, records: [record] }].sort((a, b) => b.date.localeCompare(a.date));
+    });
+  };
+
   const handleSaveEdit = (id: string) => {
-    // Update record payroll (gaji, rate, role, project)
+    const current = manpowerList.find((m) => m.id === id);
+    const projectChanged = current && current.project !== editForm.project;
+    const roleChanged = current && current.role !== editForm.role;
+    const today = new Date().toISOString().slice(0, 10);
+
+    // Update record payroll (rate lembur, role, project) - GAJI POKOK tidak lagi
+    // diedit di sini, harus lewat "Ubah Gaji" (Riwayat Gaji) supaya histori tercatat.
     setManpowerList(prev => prev.map(m => {
       if (m.id === id) {
         return {
           ...m,
-          basicSalary: editForm.basicSalary,
           overtimeRate: editForm.overtimeRate,
           role: editForm.role,
           project: editForm.project
@@ -233,8 +363,57 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       return e;
     }));
 
+    // Karyawan pindah proyek -> tutup penempatan lama (isi tanggal terakhir kerja dari
+    // absensi terakhir di proyek itu), lalu buka penempatan baru. Riwayat lama TETAP
+    // tersimpan, tidak dihapus/ditimpa.
+    if (projectChanged && current) {
+      const lastWorkDate = getLastWorkDate(id, current.project) || today;
+      setProjectHistory((prev) => {
+        const closed = prev.map((p) =>
+          p.manpowerId === id && p.isActive ? { ...p, isActive: false, dateEnd: lastWorkDate } : p
+        );
+        const newEntry: ProjectPlacementEntry = {
+          id: `PLC-${id}-${Date.now()}`,
+          manpowerId: id,
+          project: editForm.project,
+          dateStart: today,
+          dateEnd: null,
+          isActive: true,
+        };
+        return [newEntry, ...closed];
+      });
+    }
+
+    // Role berubah (promosi/mutasi jabatan, terlepas dari proyeknya berubah atau tidak)
+    // -> tutup riwayat jabatan lama, buka yang baru. Sama persis pola Riwayat Gaji & Proyek.
+    if (roleChanged && current) {
+      setRoleHistory((prev) => {
+        const closed = prev.map((r) =>
+          r.manpowerId === id && r.isActive ? { ...r, isActive: false, dateEnd: today } : r
+        );
+        const newEntry: RoleHistoryEntry = {
+          id: `ROL-${id}-${Date.now()}`,
+          manpowerId: id,
+          role: editForm.role,
+          dateStart: today,
+          dateEnd: null,
+          isActive: true,
+        };
+        return [newEntry, ...closed];
+      });
+    }
+
+    if (projectChanged && roleChanged && current) {
+      triggerNotification(`${current.name} pindah dari "${current.project}" (${current.role}) ke "${editForm.project}" (${editForm.role}). Riwayat proyek & jabatan tercatat.`);
+    } else if (projectChanged && current) {
+      triggerNotification(`${current.name} dipindahkan dari "${current.project}" ke "${editForm.project}". Riwayat penempatan tercatat.`);
+    } else if (roleChanged && current) {
+      triggerNotification(`Jabatan ${current.name} diubah dari "${current.role}" ke "${editForm.role}". Riwayat jabatan tercatat.`);
+    } else {
+      triggerNotification("Data base manpower berhasil diperbarui!");
+    }
+
     setEditingId(null);
-    triggerNotification("Data base manpower berhasil diperbarui!");
   };
 
   // Assign payroll ke karyawan yang SUDAH ADA di Database Karyawan.
@@ -268,6 +447,58 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     setEmployees((prev) => prev.map((emp) => (
       emp.id === selectedEmployee.id ? { ...emp, role: assignRole, project: assignProject } : emp
     )));
+
+    // Buat record genesis di Riwayat Gaji, efektif mulai hari ini.
+    const genesisAmount = parseInt(assignBasicSalary) || 0;
+    if (genesisAmount > 0) {
+      setSalaryHistory((prev) => [
+        {
+          id: `SAL-${selectedEmployee.id}-${Date.now()}`,
+          manpowerId: selectedEmployee.id,
+          amount: genesisAmount,
+          effectiveFrom: toTodayStr(),
+          effectiveTo: null,
+          isActive: true,
+          reason: 'Gaji awal saat assign ke Basis Data Payroll',
+          changedBy: role,
+          changedAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+    }
+
+    // Buat record genesis di Riwayat Penempatan Proyek juga - PENTING supaya kalau
+    // nanti karyawan ini dipindah proyek lagi, sistem punya "penempatan aktif" yang
+    // bisa ditutup dan dicatat sebagai riwayat (tanpa ini, site pertama dia kerja
+    // tidak akan pernah tercatat di riwayat).
+    setProjectHistory((prev) => [
+      {
+        id: `PLC-${selectedEmployee.id}-${Date.now()}`,
+        manpowerId: selectedEmployee.id,
+        project: assignProject,
+        dateStart: toTodayStr(),
+        dateEnd: null,
+        isActive: true,
+      },
+      ...prev,
+    ]);
+
+    // Buat record genesis di Riwayat Jabatan juga, dengan alasan yang sama seperti di atas.
+    setRoleHistory((prev) => [
+      {
+        id: `ROL-${selectedEmployee.id}-${Date.now()}`,
+        manpowerId: selectedEmployee.id,
+        role: assignRole,
+        dateStart: toTodayStr(),
+        dateEnd: null,
+        isActive: true,
+      },
+      ...prev,
+    ]);
+
+    // Langsung masukin ke Absensi hari ini juga (status Hadir) - biar konek, nggak
+    // perlu klik "Tambah Karyawan" lagi di Absensi.
+    addToTodayAttendance(newItem);
 
     fetch("http://localhost:3000/api/manpower", {
       method: "POST",
@@ -763,16 +994,21 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                       )}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editForm.basicSalary}
-                          onChange={(e) => setEditForm(prev => ({ ...prev, basicSalary: parseInt(e.target.value) || 0 }))}
-                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs"
-                        />
-                      ) : (
-                        <span className="font-bold text-slate-800 font-mono">{formatIDR(m.basicSalary || 0)}</span>
-                      )}
+                      {(() => {
+                        const active = getActiveSalaryEntry(m.id);
+                        const amount = active ? active.amount : (m.basicSalary || 0);
+                        return (
+                          <div className="flex flex-col items-end gap-1">
+                            <span className="font-bold text-slate-800 font-mono">{formatIDR(amount)}</span>
+                            <button
+                              onClick={() => openRiwayatGaji(m.id)}
+                              className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-600 hover:text-blue-800 hover:underline transition-colors"
+                            >
+                              <History className="w-2.5 h-2.5" /> Riwayat Gaji
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-blue-600">
                       {isEditing ? (
@@ -843,6 +1079,164 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
           <span>Database Terkoneksi</span>
         </div>
       </Card>
+
+      {/* ================= MODAL: RIWAYAT GAJI (Salary History) ================= */}
+      {riwayatGajiId && (() => {
+        const emp = manpowerList.find((m) => m.id === riwayatGajiId);
+        const active = getActiveSalaryEntry(riwayatGajiId);
+        const history = getSalaryHistoryFor(riwayatGajiId);
+        return (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[88vh] overflow-y-auto shadow-xl flex flex-col">
+              <div className="flex justify-between items-start gap-4 p-6 border-b border-slate-100 shrink-0">
+                <div>
+                  <h2 className="font-bold text-base text-slate-800 flex items-center gap-2">
+                    <History className="w-4 h-4 text-blue-600" />
+                    Riwayat Gaji &middot; {emp?.name}
+                  </h2>
+                  <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">{riwayatGajiId}</span>
+                </div>
+                <button
+                  onClick={() => setRiwayatGajiId(null)}
+                  className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5">
+                {/* Gaji aktif saat ini */}
+                <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider block">Gaji Aktif Saat Ini</span>
+                    <span className="text-xl font-bold text-emerald-800">{formatIDR(active?.amount || 0)}</span>
+                    <span className="text-[10px] text-emerald-600 font-medium block mt-0.5">
+                      Berlaku sejak {active?.effectiveFrom || '-'}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setShowUbahGajiForm((v) => !v);
+                      setUbahGajiError("");
+                      setUbahGajiForm({ amount: "", effectiveFrom: toTodayStr(), reason: "" });
+                    }}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors shadow-sm shrink-0"
+                  >
+                    {showUbahGajiForm ? 'Batal' : 'Ubah Gaji'}
+                  </button>
+                </div>
+
+                {/* Form Ubah Gaji */}
+                {showUbahGajiForm && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                    <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Form Ubah Gaji</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Nominal Gaji Baru (Rp)</label>
+                        <input
+                          type="number"
+                          value={ubahGajiForm.amount}
+                          onChange={(e) => setUbahGajiForm((f) => ({ ...f, amount: e.target.value }))}
+                          placeholder="Contoh: 5500000"
+                          className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Tanggal Mulai Berlaku</label>
+                        <input
+                          type="date"
+                          value={ubahGajiForm.effectiveFrom}
+                          onChange={(e) => setUbahGajiForm((f) => ({ ...f, effectiveFrom: e.target.value }))}
+                          className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Alasan Perubahan (Opsional)</label>
+                      <textarea
+                        value={ubahGajiForm.reason}
+                        onChange={(e) => setUbahGajiForm((f) => ({ ...f, reason: e.target.value }))}
+                        rows={2}
+                        placeholder="Mis. kenaikan gaji tahunan, promosi jabatan, penyesuaian UMR..."
+                        className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
+                      />
+                    </div>
+                    {ubahGajiError && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-rose-600 font-bold bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {ubahGajiError}
+                      </div>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        onClick={handleSubmitUbahGaji}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-sm"
+                      >
+                        Simpan Gaji Baru
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Tabel riwayat */}
+                <div>
+                  <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Riwayat Lengkap (Terbaru &rarr; Terlama)</h3>
+                  <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-100 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
+                          <th className="py-2.5 px-3">Nominal</th>
+                          <th className="py-2.5 px-3">Periode Berlaku</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                          <th className="py-2.5 px-3">Alasan</th>
+                          <th className="py-2.5 px-3">Diubah Oleh</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-[11px] font-medium divide-y divide-slate-100">
+                        {history.length === 0 ? (
+                          <tr><td colSpan={5} className="py-6 text-center text-slate-400">Belum ada riwayat gaji.</td></tr>
+                        ) : (
+                          history.map((h) => (
+                            <tr key={h.id} className="hover:bg-slate-50/50 transition-colors">
+                              <td className="py-2.5 px-3 font-bold text-slate-800 font-mono">{formatIDR(h.amount)}</td>
+                              <td className="py-2.5 px-3 text-slate-600 font-mono">
+                                {h.effectiveFrom} &rarr; {h.effectiveTo || 'sekarang'}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span className={cn(
+                                  "px-2 py-0.5 rounded text-[9px] font-bold",
+                                  h.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                                )}>
+                                  {h.isActive ? 'Aktif' : 'Tidak Aktif'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600">{h.reason || '-'}</td>
+                              <td className="py-2.5 px-3">
+                                <span className="text-slate-700 font-bold block">{h.changedBy}</span>
+                                <span className="text-[9px] text-slate-400 flex items-center gap-1">
+                                  <Clock className="w-2.5 h-2.5" /> {new Date(h.changedAt).toLocaleString('id-ID')}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end px-6 py-4 border-t border-slate-100 bg-slate-50/60 rounded-b-2xl shrink-0">
+                <button
+                  onClick={() => setRiwayatGajiId(null)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
