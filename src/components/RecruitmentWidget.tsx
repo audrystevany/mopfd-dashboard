@@ -32,7 +32,7 @@ export function RecruitmentWidget({
 }) {
   if (role === 'Manpower / Staff') return null;
 
-  const { manpowerList, setManpowerList } = useAppContext();
+  const { manpowerList, setManpowerList, availableRoles: refRoles, availableProjects: refProjects } = useAppContext();
 
   // Local storage setup to make recruitment state persistent
   const [recruitmentList, setRecruitmentList] = useState<ProjectRecruitment[]>(() => {
@@ -92,9 +92,10 @@ export function RecruitmentWidget({
     }, 4000);
   };
 
-  // Pre-defined values for selects
-  const availableProjects = ['Project Site Alpha', 'Project Site Beta', 'Project Site Delta', 'HQ Operations', 'Kustom...'];
-  const availableRoles = ['Teknisi Lapangan', 'Supervisor', 'Admin Proyek', 'Safety Officer', 'Kustom...'];
+  // Referensi Role & Project dari context (konek ke "Kelola Role & Project" di halaman
+  // Project) - jadi kalau ditambah di sana, otomatis muncul juga di sini.
+  const availableProjects = [...refProjects, 'Kustom...'];
+  const availableRoles = [...refRoles, 'Kustom...'];
 
   // Handle instan fulfill (+1)
   const handleInstantFulfill = (reqId: string) => {
@@ -452,7 +453,7 @@ export function RecruitmentWidget({
             {/* Project Filter Tabs */}
             {!filterProject && (
               <div className="flex flex-wrap gap-1.5 border-b border-slate-100 pb-3">
-                {['Semua', 'Project Site Alpha', 'Project Site Beta', 'Project Site Delta', 'HQ Operations'].map((proj) => (
+                {['Semua', ...refProjects].map((proj) => (
                   <button
                     key={proj}
                     onClick={() => setSelectedProject(proj)}

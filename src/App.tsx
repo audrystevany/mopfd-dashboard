@@ -21,6 +21,8 @@ import  DatabaseKaryawanWidget  from './components/DatabaseKaryawanWidget';
 import { GajiHarianWidget } from './components/GajiHarianWidget';
 import { MandaysPayrollWidget } from './components/ManDaysPayrollWidget';
 import { FitToWorkWidget } from './components/FittoWorkWidget';
+import { FinanceProjectWidget } from './components/FinanceProjectWidget';
+import { EmployeeDetailModal } from './components/EmployeeDetailModal';
 import { cn } from './lib/utils';
 import { AppProvider, useAppContext } from './store';
 
@@ -92,11 +94,11 @@ export default function App() {
   // Tab states inside workspaces
   const [operationsTab, setOperationsTab] = useState<'database-karyawan' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work'>('database-karyawan');
   const [financeTab, setFinanceTab] = useState<'base' | 'salary' | 'projection' | 'compliance' | 'invoice'>('base');
-  const [salarySubTab, setSalarySubTab] = useState<'bulanan' | 'harian' | 'mandays-payroll'>('bulanan');
+  const [salarySubTab, setSalarySubTab] = useState<'bulanan' | 'harian' | 'mandays-payroll' | 'basis-data'>('bulanan');
   const [governanceTab, setGovernanceTab] = useState<'chart' | 'rbac'>('chart');
 
   const [rbacSettings, setRbacSettings] = useState<Record<Role, Record<string, boolean>>>(DEFAULT_MODULE_ACCESS);
-  const [projectActiveTab, setProjectActiveTab] = useState<'rekrutmen' | 'kpi' | 'mandays' | 'sp'>('rekrutmen');
+  const [projectActiveTab, setProjectActiveTab] = useState<'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice'>('rekrutmen');
 
   // Unified simulation metrics or notification toast
   const [toast, setToast] = useState<{ text: string; type: 'info' | 'success' | 'warning' } | null>(null);
@@ -594,7 +596,7 @@ export default function App() {
 
                               <div className="space-y-3">
                                 <button 
-                                  onClick={() => { setActiveWorkspace('finance'); setFinanceTab('base'); }}
+                                  onClick={() => { setActiveWorkspace('finance'); setFinanceTab('salary'); setSalarySubTab('basis-data'); }}
                                   className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
                                 >
                                   <div>
@@ -666,6 +668,18 @@ export default function App() {
                     {/* Inner workspace subtabs */}
                     <div className="flex border-b border-slate-200/80 gap-6 overflow-x-auto scrollbar-hide">
 
+                    {hasAccess('m14') && (
+                        <button
+                          onClick={() => setOperationsTab('projects')}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            operationsTab === 'projects' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                          🚀 Project
+                        </button>
+                      )}
+
                     {hasAccess('m16') && (
                         <button
                           onClick={() => setOperationsTab('database-karyawan')}
@@ -687,18 +701,6 @@ export default function App() {
                           )}
                         >
                           📅 Log Kegiatan & Absensi Harian
-                        </button>
-                      )}
-
-                      {hasAccess('m14') && (
-                        <button
-                          onClick={() => setOperationsTab('projects')}
-                          className={cn(
-                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
-                            operationsTab === 'projects' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
-                          )}
-                        >
-                          🚀 Modul Utama Proyek & Sub-modul (Rekrutmen, KPI, SP)
                         </button>
                       )}
 
@@ -803,7 +805,7 @@ export default function App() {
                             financeTab === 'base' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          💵 Basis Data Payroll (Gaji Pokok & Rate)
+                          💼 Finance Project
                         </button>
                       )}
 
@@ -860,9 +862,9 @@ export default function App() {
                     {financeTab === 'base' && (
                       <div>
                         {hasAccess('m11') ? (
-                          <BaseDataManpowerWidget role={role} detailed={true} />
+                          <FinanceProjectWidget role={role} />
                         ) : (
-                          renderRbacShield('Basis Data Manpower', 'Akses modul basis data master manpower (yang berisi info nominal gaji pokok, rate tunjangan harian, dan rate lembur/jam) dibatasi hanya untuk level Direktur, HR, dan Super Admin guna menjamin kerahasiaan gaji.')
+                          renderRbacShield('Finance Project', 'Akses modul Finance Project (Invoice, Proyeksi & Management Fee) dibatasi hanya untuk level Direktur, HR, dan Super Admin guna menjamin kerahasiaan keuangan.')
                         )}
                       </div>
                     )}
@@ -899,6 +901,15 @@ export default function App() {
                               >
                                 📊 Rekap Mandays & Payroll
                               </button>
+                              <button
+                                onClick={() => setSalarySubTab('basis-data')}
+                                className={cn(
+                                  "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
+                                  salarySubTab === 'basis-data' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                )}
+                              >
+                                💵 Basis Data Payroll
+                              </button>
                             </div>
 
                             {salarySubTab === 'bulanan' ? (
@@ -911,8 +922,10 @@ export default function App() {
                               </div>
                             ) : salarySubTab === 'harian' ? (
                               <GajiHarianWidget role={role} />
-                            ) : (
+                            ) : salarySubTab === 'mandays-payroll' ? (
                               <MandaysPayrollWidget role={role} />
+                            ) : (
+                              <BaseDataManpowerWidget role={role} detailed={true} />
                             )}
                           </div>
                         ) : (
@@ -1029,6 +1042,10 @@ export default function App() {
           </main>
         </div>
       </div>
+
+      {/* Modal Detail Karyawan - global, bisa dipicu dari widget manapun lewat
+          setEmployeeDetailTarget(nama/id) di context */}
+      <EmployeeDetailModal />
     </AppProvider>
   );
 }

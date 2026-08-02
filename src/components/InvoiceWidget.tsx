@@ -1,292 +1,213 @@
-import React, { useState } from 'react';
-import { 
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, LineChart, Line
-} from 'recharts';
-import { 
-  Users, CalendarDays, Briefcase, TrendingUp, TrendingDown, Minus, 
-  CheckCircle2, AlertCircle, XCircle, FileText, Activity, ShieldCheck,
-  Search, Download, Upload, FileSpreadsheet, Plus, Trash2, Filter,
-  ArrowLeft, Calendar, UserPlus, Info, Award, AlertTriangle, BarChart3, ChevronDown, ChevronUp
-} from 'lucide-react';
-import { Card, CardTitle } from './Card';
-import { 
-  mockAbsensi, mockInsurance, mockInvoices, mockKpi, 
-  mockRecruitment, mockSalary, mockManpower
-} from '../data';
-import { useAppContext } from '../store';
+import React, { useMemo, useState } from 'react';
+import { Plus, Trash2, Receipt, Search } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { Role, Manpower } from '../types';
+import { Role, InvoiceData } from '../types';
+import { useAppContext } from '../store';
+import { REK_TUJUAN_OPTIONS, computeInvoiceFee } from '../lib/Invoicecalc';
+
+// ============================================================================
+// Pelacakan Invoice Klien - PUSAT/MASTER data invoice (bisa diedit di sini).
+// Data yang sama juga ditampilkan di "List Invoice" tiap Project, tapi di
+// sana cuma recap read-only - semua tambah/ubah/hapus HARUS lewat sini.
+// Format & rumus disamakan (lihat src/lib/invoiceCalc.ts):
+//   Management Fee = 5% x (Fix Cost + Var Cost)
+//   Pph23 (2%)      = 2% x Management Fee
+//   Total Invoice   = Fix Cost + Var Cost + Management Fee - Pph23
+// ============================================================================
+
+const formatRupiah = (v: number) => v.toLocaleString('id-ID');
+
+const emptyEntry = (): InvoiceData => ({
+  id: `INV-${Date.now()}`,
+  tanggal: new Date().toISOString().slice(0, 10),
+  kodeProject: '',
+  rekTujuan: REK_TUJUAN_OPTIONS[0],
+  fixCost: 0,
+  varCost: 0,
+  remark: '',
+  status: 'Belum Terbayar',
+});
 
 export function InvoiceWidget({ role }: { role: Role }) {
   const { invoiceList, setInvoiceList } = useAppContext();
-  
-  // States for adding a manual invoice
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [clientName, setClientName] = useState("");
-  const [invoiceAmount, setInvoiceAmount] = useState("");
-  const [invoiceStatus, setInvoiceStatus] = useState<'Draft' | 'Submitted' | 'Approved' | 'Paid'>('Submitted');
-  const [searchQuery, setSearchQuery] = useState("");
+  const [search, setSearch] = useState('');
 
-  if (role === 'Manpower / Staff') return null;
-
-  const canManageInvoice = role === 'Super Admin' || role === 'HR & Payroll Mgr' || role === 'C-Level / Direksi';
-
-  // Invoice calculations
-  const totalInvoiced = invoiceList.reduce((sum, inv) => sum + inv.amount, 0);
-  const totalPaid = invoiceList.filter(inv => inv.status === 'Paid').reduce((sum, inv) => sum + inv.amount, 0);
-  const totalSubmittedApproved = invoiceList.filter(inv => inv.status === 'Submitted' || inv.status === 'Approved').reduce((sum, inv) => sum + inv.amount, 0);
-  const totalDraft = invoiceList.filter(inv => inv.status === 'Draft').reduce((sum, inv) => sum + inv.amount, 0);
-
-  const collectionRate = totalInvoiced > 0 ? Math.round((totalPaid / totalInvoiced) * 100) : 0;
-
-  const handleAddInvoice = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clientName || !invoiceAmount) return;
-
-    const nextInvNum = invoiceList.length + 1;
-    const invId = `INV-2026-${String(nextInvNum).padStart(3, '0')}`;
-
-    const newInvoice = {
-      id: invId,
-      client: clientName,
-      amount: parseInt(invoiceAmount) || 0,
-      status: invoiceStatus
-    };
-
-    setInvoiceList([newInvoice, ...invoiceList]);
-    setClientName("");
-    setInvoiceAmount("");
-    setShowAddForm(false);
+  const updateEntry = (id: string, patch: Partial<InvoiceData>) => {
+    setInvoiceList((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
   };
 
-  const handleUpdateStatus = (invId: string, status: 'Draft' | 'Submitted' | 'Approved' | 'Paid') => {
-    setInvoiceList(prev => prev.map(inv => {
-      if (inv.id === invId) {
-        return { ...inv, status };
-      }
-      return inv;
-    }));
-  };
+  const addEntry = () => setInvoiceList((prev) => [emptyEntry(), ...prev]);
+  const removeEntry = (id: string) => setInvoiceList((prev) => prev.filter((e) => e.id !== id));
 
-  const handleDeleteInvoice = (invId: string) => {
-    if (confirm(`Apakah Anda yakin ingin menghapus invoice ${invId}?`)) {
-      setInvoiceList(prev => prev.filter(inv => inv.id !== invId));
-    }
-  };
-
-  const filteredInvoices = invoiceList.filter(inv => 
-    inv.client.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    inv.id.toLowerCase().includes(searchQuery.toLowerCase())
+  const filtered = invoiceList.filter((e) =>
+    e.kodeProject.toLowerCase().includes(search.toLowerCase()) ||
+    e.remark.toLowerCase().includes(search.toLowerCase()) ||
+    e.rekTujuan.toLowerCase().includes(search.toLowerCase())
   );
 
+  const totals = useMemo(() => {
+    return invoiceList.reduce(
+      (acc, e) => {
+        const { totalInvoice } = computeInvoiceFee(e);
+        acc.totalInvoice += totalInvoice;
+        if (e.status === 'Sudah Terbayar') acc.terbayar += totalInvoice;
+        else acc.belumTerbayar += totalInvoice;
+        return acc;
+      },
+      { totalInvoice: 0, terbayar: 0, belumTerbayar: 0 }
+    );
+  }, [invoiceList]);
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-6">
-      <div className="border-b border-slate-100 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h3 className="text-base font-bold text-slate-800 tracking-tight">Pusat Pelacakan Tagihan (Invoice Klien)</h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manajemen invoice penagihan jasa manpower (management fee 5% + cost) dengan tracking pelunasan tagihan klien.
-          </p>
+    <div className="space-y-4">
+      {/* Summary cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-slate-50 border border-slate-200/60 p-3 rounded-xl">
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Total Invoice</span>
+          <span className="text-base font-mono font-bold text-slate-800 block mt-0.5">Rp {formatRupiah(totals.totalInvoice)}</span>
+          <span className="text-[9px] text-slate-500 block mt-0.5">{invoiceList.length} invoice tercatat</span>
         </div>
-        {canManageInvoice && (
-          <button
-            type="button"
-            onClick={() => setShowAddForm(!showAddForm)}
-            className="text-xs bg-blue-600 text-white font-bold px-3 py-1.5 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer self-start sm:self-auto border-0"
-          >
-            {showAddForm ? 'Batal' : '+ Tambah Invoice'}
-          </button>
-        )}
-      </div>
-
-      {/* Aggregate Financial Performance Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-50 border border-slate-200/60 p-4 rounded-xl shadow-xs">
-          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Ter-invoice</span>
-          <span className="text-lg font-mono font-bold text-slate-800 block mt-1">Rp {totalInvoiced.toLocaleString()}</span>
-          <span className="text-[9px] text-slate-500 block mt-0.5">{invoiceList.length} tagihan terbit</span>
+        <div className="bg-emerald-50/50 border border-emerald-100 p-3 rounded-xl">
+          <span className="text-[9px] text-emerald-600 font-bold uppercase tracking-wider block">Sudah Terbayar</span>
+          <span className="text-base font-mono font-bold text-emerald-700 block mt-0.5">Rp {formatRupiah(totals.terbayar)}</span>
         </div>
-
-        <div className="bg-emerald-50/50 border border-emerald-100 p-4 rounded-xl shadow-xs">
-          <span className="text-[10px] text-emerald-600 font-bold uppercase tracking-wider block">Pelunasan Masuk (Paid)</span>
-          <span className="text-lg font-mono font-bold text-emerald-700 block mt-1">Rp {totalPaid.toLocaleString()}</span>
-          <span className="text-[9px] text-emerald-600 block mt-0.5">Collection Rate: {collectionRate}%</span>
-        </div>
-
-        <div className="bg-amber-50/50 border border-amber-100 p-4 rounded-xl shadow-xs">
-          <span className="text-[10px] text-amber-600 font-bold uppercase tracking-wider block">Outstanding Receivables</span>
-          <span className="text-lg font-mono font-bold text-amber-700 block mt-1">Rp {totalSubmittedApproved.toLocaleString()}</span>
-          <span className="text-[9px] text-amber-500 block mt-0.5">Menunggu konfirmasi klien</span>
-        </div>
-
-        <div className="bg-slate-900 text-white p-4 rounded-xl shadow-xs">
-          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Draf Proyeksi Internal</span>
-          <span className="text-lg font-mono font-bold text-slate-200 block mt-1">Rp {totalDraft.toLocaleString()}</span>
-          <span className="text-[9px] text-slate-400 block mt-0.5">Belum dirilis ke penagihan</span>
+        <div className="bg-rose-50/50 border border-rose-100 p-3 rounded-xl">
+          <span className="text-[9px] text-rose-600 font-bold uppercase tracking-wider block">Belum Terbayar</span>
+          <span className="text-base font-mono font-bold text-rose-700 block mt-0.5">Rp {formatRupiah(totals.belumTerbayar)}</span>
         </div>
       </div>
 
-      {/* Add New Invoice Dialog Block */}
-      {showAddForm && canManageInvoice && (
-        <form onSubmit={handleAddInvoice} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-4 text-sm">
-          <div className="border-b border-slate-200 pb-2">
-            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Form Penerbitan Invoice Manual</h4>
-          </div>
-          
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Nama Klien / Perusahaan</label>
-              <input
-                type="text"
-                required
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                placeholder="E.g. PT Alpha"
-                className="w-full bg-white border border-slate-200 text-xs rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Nominal Tagihan (IDR)</label>
-              <input
-                type="number"
-                required
-                value={invoiceAmount}
-                onChange={(e) => setInvoiceAmount(e.target.value)}
-                placeholder="E.g. 150000000"
-                className="w-full bg-white border border-slate-200 text-xs rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Status Awal</label>
-              <select
-                value={invoiceStatus}
-                onChange={(e) => setInvoiceStatus(e.target.value as any)}
-                className="w-full bg-white border border-slate-200 text-xs rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold text-slate-700 cursor-pointer"
-              >
-                <option value="Draft">Draft</option>
-                <option value="Submitted">Submitted (Kirim)</option>
-                <option value="Approved">Approved (Setuju)</option>
-                <option value="Paid">Paid (Lunas)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="px-3.5 py-1.5 border border-slate-200 bg-white rounded-lg text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700 shadow-md shadow-blue-500/10 cursor-pointer border-0"
-            >
-              Simpan & Rilis Invoice
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Filter and Search */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:max-w-xs">
           <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
           <input
             type="text"
-            placeholder="Cari ID invoice atau nama klien..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari kode project / remark / rek..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
             className="pl-9 pr-4 py-1.5 w-full bg-slate-50 border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-medium placeholder:text-slate-400"
           />
         </div>
-        <span className="text-[10px] text-slate-400 font-mono">Live synchronization with Fee Calculator module</span>
+        <button
+          onClick={addEntry}
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" /> Tambah Invoice
+        </button>
       </div>
 
-      {/* Invoice Grid Table */}
+      {/* Tabel - inline editable, ini MASTER data (satu-satunya tempat bisa diedit) */}
       <div className="overflow-x-auto border border-slate-100 rounded-xl">
-        <table className="w-full text-left border-collapse">
+        <table className="w-full text-left border-collapse min-w-[1200px]">
           <thead>
-            <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-              <th className="py-3 px-4">ID Invoice</th>
-              <th className="py-3 px-4">Klien / Proyek</th>
-              <th className="py-3 px-4">Total Tagihan</th>
-              <th className="py-3 px-4">Status Tagihan</th>
-              {canManageInvoice && <th className="py-3 px-4 text-right">Aksi</th>}
+            <tr className="bg-slate-50 border-b border-slate-100 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
+              <th className="py-2.5 px-2 text-center w-8">No</th>
+              <th className="py-2.5 px-2">Tanggal</th>
+              <th className="py-2.5 px-2">Kode Project</th>
+              <th className="py-2.5 px-2">Rek Tujuan</th>
+              <th className="py-2.5 px-2 text-right">Fix Cost</th>
+              <th className="py-2.5 px-2 text-right">Var Cost</th>
+              <th className="py-2.5 px-2 text-right">Management Fee</th>
+              <th className="py-2.5 px-2 text-right">Pph23 (2%)</th>
+              <th className="py-2.5 px-2 text-right">Total Invoice</th>
+              <th className="py-2.5 px-2">Remark</th>
+              <th className="py-2.5 px-2 text-center">Status</th>
+              <th className="py-2.5 px-2 text-center w-8">Aksi</th>
             </tr>
           </thead>
           <tbody className="text-xs font-medium divide-y divide-slate-100">
-            {filteredInvoices.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="py-8 text-center text-slate-400">
-                  Tidak ada invoice yang ditemukan.
-                </td>
-              </tr>
+            {filtered.length === 0 ? (
+              <tr><td colSpan={12} className="py-8 text-center text-slate-400">Tidak ada data invoice.</td></tr>
             ) : (
-              filteredInvoices.map((inv) => (
-                <tr key={inv.id} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="py-3 px-4 font-mono font-bold text-slate-700">
-                    {inv.id}
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className="font-bold text-slate-800 block">{inv.client}</span>
-                    <span className="text-[9px] text-slate-400 block font-semibold">Tipe: Jasa Manpower</span>
-                  </td>
-                  <td className="py-3 px-4 font-mono text-blue-600 font-bold">
-                    Rp {inv.amount.toLocaleString()}
-                  </td>
-                  <td className="py-3 px-4">
-                    {canManageInvoice ? (
+              filtered.map((e, i) => {
+                const { managementFee, pph23, totalInvoice } = computeInvoiceFee(e);
+                return (
+                  <tr key={e.id} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="py-1.5 px-2 text-center text-slate-400 font-mono">{i + 1}</td>
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="date"
+                        value={e.tanggal}
+                        onChange={(ev) => updateEntry(e.id, { tanggal: ev.target.value })}
+                        className="w-32 bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-1.5 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    </td>
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="text"
+                        value={e.kodeProject}
+                        onChange={(ev) => updateEntry(e.id, { kodeProject: ev.target.value })}
+                        placeholder="Kode..."
+                        className="w-24 bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-1.5 py-1 text-[11px] font-bold text-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    </td>
+                    <td className="py-1.5 px-2">
                       <select
-                        value={inv.status}
-                        onChange={(e) => handleUpdateStatus(inv.id, e.target.value as any)}
+                        value={e.rekTujuan}
+                        onChange={(ev) => updateEntry(e.id, { rekTujuan: ev.target.value })}
+                        className="bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-1.5 py-1 text-[11px] focus:outline-none cursor-pointer"
+                      >
+                        {REK_TUJUAN_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <input
+                        type="number"
+                        value={e.fixCost || ''}
+                        onChange={(ev) => updateEntry(e.id, { fixCost: parseInt(ev.target.value) || 0 })}
+                        className="w-28 bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-1.5 py-1 text-[11px] text-right font-mono focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <input
+                        type="number"
+                        value={e.varCost || ''}
+                        onChange={(ev) => updateEntry(e.id, { varCost: parseInt(ev.target.value) || 0 })}
+                        className="w-24 bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-1.5 py-1 text-[11px] text-right font-mono focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono text-slate-500">{formatRupiah(managementFee)}</td>
+                    <td className="py-1.5 px-2 text-right font-mono text-slate-500">{formatRupiah(pph23)}</td>
+                    <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-800">{formatRupiah(totalInvoice)}</td>
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="text"
+                        value={e.remark}
+                        onChange={(ev) => updateEntry(e.id, { remark: ev.target.value })}
+                        placeholder="Termin..."
+                        className="w-32 bg-transparent border border-transparent hover:border-slate-200 focus:border-blue-400 rounded px-1.5 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    </td>
+                    <td className="py-1.5 px-2 text-center">
+                      <select
+                        value={e.status}
+                        onChange={(ev) => updateEntry(e.id, { status: ev.target.value as InvoiceData['status'] })}
                         className={cn(
-                          "px-2.5 py-1 rounded text-[10px] font-bold border-none cursor-pointer focus:outline-none font-sans shadow-sm",
-                          inv.status === 'Paid' && "bg-emerald-100 text-emerald-800",
-                          inv.status === 'Approved' && "bg-blue-100 text-blue-800",
-                          inv.status === 'Submitted' && "bg-amber-100 text-amber-800",
-                          inv.status === 'Draft' && "bg-slate-100 text-slate-800"
+                          "px-2 py-1 rounded-full text-[10px] font-bold border-none cursor-pointer focus:outline-none",
+                          e.status === 'Sudah Terbayar' ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"
                         )}
                       >
-                        <option value="Draft">Draft</option>
-                        <option value="Submitted">Submitted</option>
-                        <option value="Approved">Approved</option>
-                        <option value="Paid">Paid</option>
+                        <option value="Sudah Terbayar">Sudah Terbayar</option>
+                        <option value="Belum Terbayar">Belum Terbayar</option>
                       </select>
-                    ) : (
-                      <span className={cn(
-                        "px-2.5 py-1 rounded text-[10px] font-bold inline-block",
-                        inv.status === 'Paid' && "bg-emerald-100 text-emerald-800",
-                        inv.status === 'Approved' && "bg-blue-100 text-blue-800",
-                        inv.status === 'Submitted' && "bg-amber-100 text-amber-700",
-                        inv.status === 'Draft' && "bg-slate-100 text-slate-800"
-                      )}>
-                        {inv.status}
-                      </span>
-                    )}
-                  </td>
-                  {canManageInvoice && (
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteInvoice(inv.id)}
-                        className="text-rose-500 hover:text-rose-700 transition-colors p-1 bg-transparent border-0 cursor-pointer"
-                        title="Hapus Invoice"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 inline" />
+                    </td>
+                    <td className="py-1.5 px-2 text-center">
+                      <button onClick={() => removeEntry(e.id)} className="p-1 hover:bg-rose-50 text-slate-300 hover:text-rose-600 rounded transition-colors">
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </td>
-                  )}
-                </tr>
-              ))
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
+      <span className="text-[9px] text-slate-400 font-medium block">
+        *Management Fee = 5% x (Fix Cost + Var Cost) &middot; Pph23 = 2% x Management Fee &middot; Total Invoice = Fix Cost + Var Cost + Management Fee - Pph23 (dihitung otomatis).
+        Data di sini adalah PUSAT/MASTER - "List Invoice" di tiap Project cuma nampilin rekap dari data yang sama (read-only).
+      </span>
     </div>
   );
 }

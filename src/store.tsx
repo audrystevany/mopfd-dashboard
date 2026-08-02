@@ -139,6 +139,26 @@ interface AppContextType {
   setRoleHistory: React.Dispatch<React.SetStateAction<RoleHistoryEntry[]>>;
   fitToWorkRecords: FitToWorkEntry[];
   setFitToWorkRecords: React.Dispatch<React.SetStateAction<FitToWorkEntry[]>>;
+  // Daftar referensi Role/Jabatan & Proyek yang bisa dipilih di seluruh app (Assign
+  // Gaji, Tambah Karyawan, dll) - dikelola terpusat lewat "Kelola Role & Project"
+  // di halaman Project (Operations).
+  availableRoles: string[];
+  setAvailableRoles: React.Dispatch<React.SetStateAction<string[]>>;
+  availableProjects: string[];
+  setAvailableProjects: React.Dispatch<React.SetStateAction<string[]>>;
+  // Target budget per proyek (dipakai di Finance Project & Dashboard Eksekutif -
+  // satu sumber data, jadi kedua tempat itu selalu konsisten angkanya).
+  projectBudgets: Record<string, number>;
+  setProjectBudgets: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+  // Metadata per proyek: Project Manager, Divisi, & Status (Belum Mulai/Sedang
+  // Berjalan/Selesai) - diisi dari halaman Project (Operations).
+  projectMeta: Record<string, { manager: string; divisi: string; status: 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai' }>;
+  setProjectMeta: React.Dispatch<React.SetStateAction<Record<string, { manager: string; divisi: string; status: 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai' }>>>;
+  // Trigger buat buka modal Detail Karyawan dari mana aja (isi id ATAU nama
+  // karyawan) - modalnya sendiri dirender sekali di App.tsx, jadi bisa dipanggil
+  // dari widget manapun cukup dengan setEmployeeDetailTarget(nama/id).
+  employeeDetailTarget: string | null;
+  setEmployeeDetailTarget: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -155,6 +175,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [projectHistory, setProjectHistory] = useState<ProjectPlacementEntry[]>(mockProjectHistory);
   const [roleHistory, setRoleHistory] = useState<RoleHistoryEntry[]>(mockRoleHistory);
   const [fitToWorkRecords, setFitToWorkRecords] = useState<FitToWorkEntry[]>([]);
+  const [availableRoles, setAvailableRoles] = useState<string[]>([
+    "Teknisi Lapangan", "Supervisor", "Admin Proyek", "Safety Officer"
+  ]);
+  const [availableProjects, setAvailableProjects] = useState<string[]>([
+    "Project Site Alpha", "Project Site Beta", "Project Site Delta", "HQ Operations"
+  ]);
+  const [projectBudgets, setProjectBudgets] = useState<Record<string, number>>({});
+  const [projectMeta, setProjectMeta] = useState<Record<string, { manager: string; divisi: string; status: 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai' }>>({});
+  const [employeeDetailTarget, setEmployeeDetailTarget] = useState<string | null>(null);
 
   return (
     <AppContext.Provider value={{ 
@@ -179,7 +208,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       roleHistory,
       setRoleHistory,
       fitToWorkRecords,
-      setFitToWorkRecords
+      setFitToWorkRecords,
+      availableRoles,
+      setAvailableRoles,
+      availableProjects,
+      setAvailableProjects,
+      projectBudgets,
+      setProjectBudgets,
+      projectMeta,
+      setProjectMeta,
+      employeeDetailTarget,
+      setEmployeeDetailTarget
     }}>
       {children}
     </AppContext.Provider>

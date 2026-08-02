@@ -158,11 +158,8 @@ const METRIC_COLORS: Record<MetricType, string> = {
   Overtime: '#f59e0b',
 };
 
-const DEFAULT_ROLES = ['Teknisi Lapangan', 'Supervisor', 'Admin Proyek', 'Safety Officer'];
-const DEFAULT_PROJECTS = ['Project Site Alpha', 'Project Site Beta', 'Project Site Delta', 'HQ Operations'];
-
 export function MandaysPayrollWidget({ role }: { role: Role }) {
-  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, setProjectHistory, setRoleHistory, setAttendanceHistory } = useAppContext();
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, setProjectHistory, setRoleHistory, setAttendanceHistory, availableRoles: refRoles, availableProjects: refProjects } = useAppContext();
 
   const roster: RosterPerson[] = useMemo(() => manpowerList.map((m) => ({
     id: m.id,
@@ -199,8 +196,8 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [addSearch, setAddSearch] = useState('');
   const [addEmployeeId, setAddEmployeeId] = useState('');
-  const [addRole, setAddRole] = useState(DEFAULT_ROLES[0]);
-  const [addProject, setAddProject] = useState(DEFAULT_PROJECTS[0]);
+  const [addRole, setAddRole] = useState(refRoles[0] || '');
+  const [addProject, setAddProject] = useState(refProjects[0] || '');
   const [addType, setAddType] = useState<'Harian' | 'Bulanan'>('Harian');
   const [addDailyRate, setAddDailyRate] = useState('150000');
   const [addBasicSalary, setAddBasicSalary] = useState('4500000');
@@ -645,13 +642,13 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Jabatan</label>
                 <select value={addRole} onChange={(e) => setAddRole(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer">
-                  {DEFAULT_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                  {refRoles.map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
               </div>
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Proyek</label>
                 <select value={addProject} onChange={(e) => setAddProject(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer">
-                  {DEFAULT_PROJECTS.map((p) => <option key={p} value={p}>{p}</option>)}
+                  {refProjects.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </div>
               <div>

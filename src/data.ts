@@ -38,10 +38,10 @@ export const mockInsurance: InsuranceData[] = [
 ];
 
 export const mockInvoices: InvoiceData[] = [
-  { id: 'INV-2023-001', client: 'PT Alpha', amount: 150000000, status: 'Paid' },
-  { id: 'INV-2023-002', client: 'PT Beta', amount: 200000000, status: 'Approved' },
-  { id: 'INV-2023-003', client: 'CV Gamma', amount: 75000000, status: 'Submitted' },
-  { id: 'INV-2023-004', client: 'PT Delta', amount: 300000000, status: 'Draft' },
+  { id: 'INV-1', tanggal: '2026-04-24', kodeProject: 'ICN069i', rekTujuan: 'BCA Ikagi', fixCost: 5950000, varCost: 0, remark: 'Termin I', status: 'Sudah Terbayar' },
+  { id: 'INV-2', tanggal: '2026-05-04', kodeProject: 'SYC251', rekTujuan: 'BCA Ikagi', fixCost: 6710000, varCost: 0, remark: 'Termin III', status: 'Sudah Terbayar' },
+  { id: 'INV-3', tanggal: '2026-05-18', kodeProject: 'XUD130Di', rekTujuan: 'Mandiri Ikagi', fixCost: 6073600, varCost: 300000, remark: 'Monthly Payment Mei 2026', status: 'Sudah Terbayar' },
+  { id: 'INV-4', tanggal: '2026-03-12', kodeProject: 'MMB018i', rekTujuan: 'BCA Ikagi', fixCost: 26038478, varCost: 0, remark: 'Termin V', status: 'Belum Terbayar' },
 ];
 
 export const mockRecruitment: RecruitmentData[] = [

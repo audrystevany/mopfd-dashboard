@@ -14,7 +14,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   // manpowerList = data payroll/finansial yang berelasi 1:1 ke employees via id
   // salaryHistory = riwayat gaji per-manpower dengan effective date (terpisah dari
   // manpowerList supaya histori tidak pernah tertimpa/terhapus saat gaji berubah)
-  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory } = useAppContext();
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory, availableRoles, availableProjects } = useAppContext();
 
   useEffect(() => {
     loadManpower();
@@ -152,46 +152,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     triggerNotification("Gaji baru berhasil disimpan. Riwayat gaji sebelumnya tetap tersimpan utuh.");
   };
 
-  // Reference Data State
-  const [availableRoles, setAvailableRoles] = useState<string[]>([
-    "Teknisi Lapangan", "Supervisor", "Admin Proyek", "Safety Officer"
-  ]);
-  const [availableProjects, setAvailableProjects] = useState<string[]>([
-    "Project Site Alpha", "Project Site Beta", "Project Site Delta", "HQ Operations"
-  ]);
-
-  // Settings UI State
-  const [showSettings, setShowSettings] = useState(false);
-  const [newRoleInput, setNewRoleInput] = useState("");
-  const [newProjectInput, setNewProjectInput] = useState("");
-
-  const handleAddRole = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newRoleInput.trim() && !availableRoles.includes(newRoleInput.trim())) {
-      setAvailableRoles([...availableRoles, newRoleInput.trim()]);
-      setNewRoleInput("");
-      triggerNotification(`Role "${newRoleInput.trim()}" berhasil ditambahkan.`);
-    }
-  };
-
-  const handleRemoveRole = (roleToRemove: string) => {
-    setAvailableRoles(availableRoles.filter(r => r !== roleToRemove));
-    triggerNotification(`Role "${roleToRemove}" berhasil dihapus.`);
-  };
-
-  const handleAddProject = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newProjectInput.trim() && !availableProjects.includes(newProjectInput.trim())) {
-      setAvailableProjects([...availableProjects, newProjectInput.trim()]);
-      setNewProjectInput("");
-      triggerNotification(`Project "${newProjectInput.trim()}" berhasil ditambahkan.`);
-    }
-  };
-
-  const handleRemoveProject = (projectToRemove: string) => {
-    setAvailableProjects(availableProjects.filter(p => p !== projectToRemove));
-    triggerNotification(`Project "${projectToRemove}" berhasil dihapus.`);
-  };
+  // Referensi Role & Project sekarang diambil dari context (dikelola terpusat lewat
+  // "Kelola Role & Project" di halaman Project/Operations, bukan lagi di sini).
 
   // ------------------------------------------------------------------
   // "ATUR GAJI" — menggantikan form "Tambah Manpower" lama.
@@ -679,13 +641,6 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
               Export CSV
             </button>
             <button
-              onClick={() => setShowSettings(!showSettings)}
-              className="flex items-center justify-center px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors border border-slate-200 gap-1.5"
-            >
-              <Settings className="w-3.5 h-3.5 text-slate-600" />
-              Kelola Role & Project
-            </button>
-            <button
               onClick={() => setShowAssignForm(!showAssignForm)}
               className="flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors gap-1 shadow-sm"
             >
@@ -724,85 +679,6 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
             </select>
           </div>
         </div>
-
-        {/* Settings Form */}
-        {showSettings && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 space-y-4">
-            <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-2">Kelola Referensi Role & Project</h4>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Manage Roles */}
-              <div>
-                <h5 className="text-[10px] uppercase text-slate-500 font-bold mb-2">Daftar Role / Jabatan</h5>
-                <ul className="space-y-2 mb-3 max-h-32 overflow-y-auto">
-                  {availableRoles.map(r => (
-                    <li key={r} className="flex items-center justify-between bg-white px-2 py-1.5 rounded border border-slate-100 text-xs font-semibold text-slate-700">
-                      {r}
-                      <button onClick={() => handleRemoveRole(r)} className="text-slate-400 hover:text-rose-600 transition-colors">
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                  {availableRoles.length === 0 && (
-                    <li className="text-[10px] text-slate-400 text-center py-2">Belum ada role</li>
-                  )}
-                </ul>
-                <form onSubmit={handleAddRole} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newRoleInput}
-                    onChange={(e) => setNewRoleInput(e.target.value)}
-                    placeholder="Tambah Role Baru..."
-                    className="flex-1 bg-white border border-slate-200 p-1.5 rounded text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                  <button type="submit" className="px-2.5 py-1.5 bg-slate-900 text-white rounded text-xs font-bold hover:bg-slate-800 transition-colors">
-                    Tambah
-                  </button>
-                </form>
-              </div>
-
-              {/* Manage Projects */}
-              <div>
-                <h5 className="text-[10px] uppercase text-slate-500 font-bold mb-2">Daftar Lokasi Proyek</h5>
-                <ul className="space-y-2 mb-3 max-h-32 overflow-y-auto">
-                  {availableProjects.map(p => (
-                    <li key={p} className="flex items-center justify-between bg-white px-2 py-1.5 rounded border border-slate-100 text-xs font-semibold text-slate-700">
-                      {p}
-                      <button onClick={() => handleRemoveProject(p)} className="text-slate-400 hover:text-rose-600 transition-colors">
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                  {availableProjects.length === 0 && (
-                    <li className="text-[10px] text-slate-400 text-center py-2">Belum ada project</li>
-                  )}
-                </ul>
-                <form onSubmit={handleAddProject} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newProjectInput}
-                    onChange={(e) => setNewProjectInput(e.target.value)}
-                    placeholder="Tambah Project Baru..."
-                    className="flex-1 bg-white border border-slate-200 p-1.5 rounded text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                  <button type="submit" className="px-2.5 py-1.5 bg-slate-900 text-white rounded text-xs font-bold hover:bg-slate-800 transition-colors">
-                    Tambah
-                  </button>
-                </form>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition-colors font-bold text-xs"
-              >
-                Tutup Referensi
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* ATUR GAJI: pilih dari Database Karyawan yang belum punya payroll */}
         {showAssignForm && (

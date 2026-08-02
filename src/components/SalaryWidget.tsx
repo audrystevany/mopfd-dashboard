@@ -12,14 +12,15 @@ import {
 import { Card, CardTitle } from './Card';
 import { 
   mockAbsensi, mockInsurance, mockInvoices, mockKpi, 
-  mockRecruitment, mockSalary, mockManpower
+  mockRecruitment, mockManpower
 } from '../data';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
+import { generateMonthlyBudgetTrend } from '../lib/budgetChart';
 
 export function SalaryWidget({ role }: { role: Role }) {
-  const { manpowerList } = useAppContext();
+  const { manpowerList, projectBudgets } = useAppContext();
   const [selectedManpowerId, setSelectedManpowerId] = useState<string>("");
 
   if (role === 'Project Manager' || role === 'Manpower / Staff') return null;
@@ -30,6 +31,13 @@ export function SalaryWidget({ role }: { role: Role }) {
   const allowancesTotal = manpowerList.reduce((sum, m) => sum + (m.allowance || 0), 0);
   const overtimeTotal = manpowerList.reduce((sum, m) => sum + ((m.overtimeHours || 0) * (m.overtimeRate || 0)), 0);
   const netPayrollTotal = baseSalaryTotal + allowancesTotal + overtimeTotal;
+
+  // Total budget seluruh proyek - SUMBER YANG SAMA dipakai di Finance Project,
+  // jadi grafik di sini otomatis konsisten dengan grafik di Finance Project.
+  const DEFAULT_BUDGET = 120000000;
+  const projects = Array.from(new Set(manpowerList.map((m) => m.project))).filter(Boolean);
+  const totalBudgetAllProjects = projects.reduce((sum, p) => sum + (projectBudgets[p] ?? DEFAULT_BUDGET), 0);
+  const monthlyTrend = generateMonthlyBudgetTrend(totalBudgetAllProjects, netPayrollTotal, 20260731);
 
   const selectedManpower = manpowerList.find(m => m.id === selectedManpowerId);
 
@@ -79,22 +87,22 @@ export function SalaryWidget({ role }: { role: Role }) {
             <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
               <div>
                 <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Perbandingan Budget vs Realisasi</h4>
-                <p className="text-[10px] text-slate-400">Analisis pengeluaran upah 6 bulan terakhir (Jutaan Rupiah)</p>
+                <p className="text-[10px] text-slate-400">Analisis pengeluaran upah 12 bulan terakhir</p>
               </div>
               <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">Consolidated</span>
             </div>
             <div className="h-[210px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={mockSalary}>
+                <LineChart data={monthlyTrend}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                   <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 10, fontFamily: 'monospace'}} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 10, fontFamily: 'monospace'}} />
+                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 10, fontFamily: 'monospace'}} tickFormatter={(v) => `${(v / 1000000).toFixed(0)}jt`} />
                   <RechartsTooltip 
-                    formatter={(value) => `Rp ${value} Juta`}
+                    formatter={(value: any) => `Rp ${Number(value).toLocaleString('id-ID')}`}
                     contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
                   />
-                  <Line type="monotone" dataKey="budget" name="HR Budget" stroke="#94a3b8" strokeWidth={2} strokeDasharray="5 5" />
-                  <Line type="monotone" dataKey="actual" name="Actual Payroll Cost" stroke="#2563eb" strokeWidth={3} dot={{r: 4, fill: '#2563eb'}} />
+                  <Line type="monotone" dataKey="Budget" name="HR Budget" stroke="#eab308" strokeWidth={2} dot={{r: 3, fill: '#eab308'}} />
+                  <Line type="monotone" dataKey="Realisasi" name="Actual Payroll Cost" stroke="#dc2626" strokeWidth={3} dot={{r: 4, fill: '#dc2626'}} />
                 </LineChart>
               </ResponsiveContainer>
             </div>

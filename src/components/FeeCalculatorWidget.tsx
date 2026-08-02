@@ -16,11 +16,12 @@ import {
 } from '../data';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
-import { Role, Manpower } from '../types';
+import { Role, Manpower, InvoiceData } from '../types';
+import { REK_TUJUAN_OPTIONS } from '../lib/Invoicecalc';
 
 export function FeeCalculatorWidget({ role }: { role: Role }) {
-  const { manpowerList, invoiceList, setInvoiceList } = useAppContext();
-  const [selectedProject, setSelectedProject] = useState<string>("Project Site Alpha");
+  const { manpowerList, invoiceList, setInvoiceList, availableProjects: refProjects } = useAppContext();
+  const [selectedProject, setSelectedProject] = useState<string>(refProjects[0] || "Project Site Alpha");
   const [customProjectCost, setCustomProjectCost] = useState<string>("100000000");
   const [overheadCostStr, setOverheadCostStr] = useState<string>("15000000"); // Default overhead IDR 15,000,000
   const [invoiceStatus, setInvoiceStatus] = useState<'idle' | 'generated'>('idle');
@@ -51,17 +52,16 @@ export function FeeCalculatorWidget({ role }: { role: Role }) {
   const handleGenerateInvoice = () => {
     const nextInvNum = invoiceList.length + 1;
     const invId = `INV-2026-${String(nextInvNum).padStart(3, '0')}`;
-    
-    const clientName = selectedProject === 'Project Site Alpha' ? 'PT Alpha Nusantara' :
-                       selectedProject === 'Project Site Beta' ? 'PT Beta Engineering' :
-                       selectedProject === 'Project Site Delta' ? 'CV Delta Resources' :
-                       selectedProject === 'HQ Operations' ? 'Internal HQ Corporate' : 'Klien Kemitraan Proyek';
 
-    const newInvoice = {
+    const newInvoice: InvoiceData = {
       id: invId,
-      client: clientName,
-      amount: grandTotal,
-      status: 'Submitted' as const
+      tanggal: new Date().toISOString().slice(0, 10),
+      kodeProject: selectedProject,
+      rekTujuan: REK_TUJUAN_OPTIONS[0],
+      fixCost: Math.round(baseCost),
+      varCost: 0,
+      remark: 'Invoice Proyeksi & Management Fee',
+      status: 'Belum Terbayar',
     };
 
     setInvoiceList([newInvoice, ...invoiceList]);
@@ -99,10 +99,13 @@ export function FeeCalculatorWidget({ role }: { role: Role }) {
               }}
               className="w-full bg-slate-50 border border-slate-200 text-xs rounded-xl px-3.5 py-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold text-slate-700 cursor-pointer"
             >
-              <option value="Project Site Alpha">Project Site Alpha (PT Alpha Nusantara)</option>
-              <option value="Project Site Beta">Project Site Beta (PT Beta Engineering)</option>
-              <option value="Project Site Delta">Project Site Delta (CV Delta Resources)</option>
-              <option value="HQ Operations">HQ Operations (Internal HQ Corporate)</option>
+              {refProjects.map((p) => {
+                const clientLabel = p === 'Project Site Alpha' ? 'PT Alpha Nusantara' :
+                  p === 'Project Site Beta' ? 'PT Beta Engineering' :
+                  p === 'Project Site Delta' ? 'CV Delta Resources' :
+                  p === 'HQ Operations' ? 'Internal HQ Corporate' : 'Klien Kemitraan Proyek';
+                return <option key={p} value={p}>{p} ({clientLabel})</option>;
+              })}
             </select>
           </div>
 

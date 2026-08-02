@@ -220,7 +220,7 @@ export function MandaysSiteDetailWidget({
   projectName: string;
   onBack: () => void;
 }) {
-  const { manpowerList, employees, setEmployees, setManpowerList, setSalaryHistory, setProjectHistory, setRoleHistory, setAttendanceHistory } = useAppContext();
+  const { manpowerList, employees, setEmployees, setManpowerList, setSalaryHistory, setProjectHistory, setRoleHistory, setAttendanceHistory, availableRoles: refRoles, setEmployeeDetailTarget } = useAppContext();
 
   const roster: RosterPerson[] = useMemo(
     () => manpowerList.filter((m) => m.project === projectName).map((m) => ({
@@ -245,9 +245,11 @@ export function MandaysSiteDetailWidget({
   // sama dengan proyek ini).
   // --------------------------------------------------------------------
   const [showAddForm, setShowAddForm] = useState(false);
+  // ID karyawan yang lagi dibuka popup detailnya (klik nama di tabel manapun)
+  // Klik nama karyawan buka modal detail (global, lewat context - dirender sekali di App.tsx)
   const [addSearch, setAddSearch] = useState('');
   const [addEmployeeId, setAddEmployeeId] = useState('');
-  const [addRole, setAddRole] = useState('Teknisi Lapangan');
+  const [addRole, setAddRole] = useState(refRoles[0] || 'Teknisi Lapangan');
   const [addType, setAddType] = useState<'Harian' | 'Bulanan'>('Harian');
   const [addDailyRate, setAddDailyRate] = useState('150000');
   const [addBasicSalary, setAddBasicSalary] = useState('4500000');
@@ -684,7 +686,7 @@ export function MandaysSiteDetailWidget({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Jabatan</label>
                 <select value={addRole} onChange={(e) => setAddRole(e.target.value)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer">
-                  {['Teknisi Lapangan', 'Supervisor', 'Admin Proyek', 'Safety Officer'].map((r) => <option key={r} value={r}>{r}</option>)}
+                  {refRoles.map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
               </div>
               <div>
@@ -726,7 +728,7 @@ export function MandaysSiteDetailWidget({
       )}
 
       {/* ================= SUMMARY CARDS ================= */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
           <div className="p-3 bg-blue-50 text-blue-600 rounded-xl"><Users className="w-5 h-5" /></div>
           <div>
@@ -739,20 +741,6 @@ export function MandaysSiteDetailWidget({
           <div>
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Total Mandays</p>
             <h3 className="text-lg font-bold text-slate-900">{summaryStats.totalMandays.toLocaleString()}</h3>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
-          <div className="p-3 bg-amber-50 text-amber-600 rounded-xl"><Activity className="w-5 h-5" /></div>
-          <div>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Average Attendance</p>
-            <h3 className="text-lg font-bold text-slate-900">{summaryStats.attendance}%</h3>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center space-x-4">
-          <div className="p-3 bg-purple-50 text-purple-600 rounded-xl"><TrendingUp className="w-5 h-5" /></div>
-          <div>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Utilisasi Manpower</p>
-            <h3 className="text-lg font-bold text-slate-900">{summaryStats.utilisasi}%</h3>
           </div>
         </div>
       </div>
@@ -946,7 +934,11 @@ export function MandaysSiteDetailWidget({
                   ) : (
                     pagedDaily.map((r) => (
                       <tr key={r.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-3 px-4 font-bold text-slate-800">{r.name}</td>
+                        <td className="py-3 px-4 font-bold text-slate-800">
+                          <button onClick={() => setEmployeeDetailTarget(r.personId)} className="hover:text-blue-600 hover:underline transition-colors text-left">
+                            {r.name}
+                          </button>
+                        </td>
                         <td className="py-3 px-4 text-slate-600">{r.role}</td>
                         <td className="py-3 px-4 text-center">
                           <span className={cn(
@@ -1033,7 +1025,11 @@ export function MandaysSiteDetailWidget({
                                         ) : (
                                           getPersonBreakdown(r.rangeStart, r.rangeEnd).map((p) => (
                                             <tr key={p.personId} className="hover:bg-slate-50/50 transition-colors">
-                                              <td className="py-2 px-3 font-bold text-slate-800">{p.name}</td>
+                                              <td className="py-2 px-3 font-bold text-slate-800">
+                                                <button onClick={() => setEmployeeDetailTarget(p.personId)} className="hover:text-blue-600 hover:underline transition-colors text-left">
+                                                  {p.name}
+                                                </button>
+                                              </td>
                                               <td className="py-2 px-3 text-slate-600">{p.role}</td>
                                               <td className="py-2 px-3 text-center">
                                                 <span className={cn(

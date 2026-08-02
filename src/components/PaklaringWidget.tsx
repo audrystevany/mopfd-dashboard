@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useRef } from "react";
-import { Plus, ArrowLeft, Search, FileText } from "lucide-react";
+import { Plus, ArrowLeft, Search, FileText, Trash2 } from "lucide-react";
 import { Role } from "../types";
 import { Card, CardTitle } from "./Card";
 import axios from "axios";
@@ -38,6 +38,15 @@ interface Paklaring {
   nama: string;
   jabatan: string;
   tanggal: string;
+  // Field lengkap - disimpan juga supaya surat yang udah tersimpan bisa dibuka
+  // lagi buat Pratinjau, Download Word/PDF, atau diedit ulang.
+  nik: string;
+  namaPT: string;
+  kota: string;
+  tanggalMulai: string;
+  tanggalSelesai: string;
+  namaTTD: string;
+  jabatanTTD: string;
 }
 
 // Helper: cell tabel tanpa border (dipakai berulang untuk header)
@@ -68,6 +77,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   const [filterStartDate, setFilterStartDate] = useState("");
   const [filterEndDate, setFilterEndDate] = useState("");
   const [selected, setSelected] = useState<Employee | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
 
   const [nomorSurat, setNomorSurat] = useState("");
   const [namaPT, setNamaPT] = useState("");
@@ -114,6 +124,13 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
         nama: "Ahmad Fauzi",
         jabatan: "Welder",
         tanggal: "2026-07-20",
+        nik: "MP002",
+        namaPT: "PT Insan Karya Energi",
+        kota: "Jakarta",
+        tanggalMulai: "2024-03-15",
+        tanggalSelesai: "2026-07-20",
+        namaTTD: "Rayan Syah",
+        jabatanTTD: "Director",
       },
       {
         id: 2,
@@ -121,6 +138,13 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
         nama: "Bagus Saputra",
         jabatan: "Electrician",
         tanggal: "2026-07-21",
+        nik: "MP003",
+        namaPT: "PT Insan Karya Energi",
+        kota: "Jakarta",
+        tanggalMulai: "2023-09-01",
+        tanggalSelesai: "2026-07-21",
+        namaTTD: "Rayan Syah",
+        jabatanTTD: "Director",
       },
     ]);
   }, []);
@@ -149,14 +173,36 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   // garis pembatas vertikal, lalu garis horizontal di bawah header.
   // ------------------------------------------------------------------
   const downloadWord = async () => {
-    // Ambil logo sebagai binary supaya bisa ditempel ke dokumen Word
+    // Ambil logo sebagai binary supaya bisa ditempel ke dokumen Word.
+    // Ukurannya dihitung dari rasio ASLI gambar (bukan dipaksa 110x45) supaya
+    // tidak gepeng - target lebar 80px (samain kayak ukuran w-20 di preview),
+    // tinggi menyesuaikan proporsional.
     let logoBuffer: ArrayBuffer | null = null;
+    let logoTransformation = { width: 80, height: 80 };
     try {
       const res = await fetch("/logo.png");
       logoBuffer = await res.arrayBuffer();
+
+      const blobUrl = URL.createObjectURL(new Blob([logoBuffer], { type: "image/png" }));
+      const naturalSize = await new Promise<{ w: number; h: number }>((resolve, reject) => {
+        const img = new window.Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = reject;
+        img.src = blobUrl;
+      });
+      URL.revokeObjectURL(blobUrl);
+
+      const targetWidth = 80;
+      const ratio = naturalSize.h / naturalSize.w;
+      logoTransformation = { width: targetWidth, height: Math.round(targetWidth * ratio) };
     } catch (err) {
       console.warn("Logo tidak bisa dimuat untuk dokumen Word:", err);
     }
+
+    // Border bawah SINGLE dipasang eksplisit di SETIAP sel baris header - soalnya border
+    // level sel selalu menang atas border level tabel di Word/OOXML. Kalau ini nggak
+    // diset per-sel, garis bawah tabel yang dinyalain di atas nggak akan pernah kelihatan.
+    const headerBottomBorder = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
 
     const headerTableRow = new TableRow({
       children: [
@@ -170,14 +216,22 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
                       new ImageRun({
                         data: logoBuffer,
                         type: "png",
-                        transformation: { width: 110, height: 45 },
+                        transformation: logoTransformation,
                       }),
                     ],
                   }
                 : { children: [new TextRun({ text: "" })] }
             ),
           ],
-          22
+          22,
+          {
+            borders: {
+              top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+              bottom: headerBottomBorder,
+              left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+              right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+            },
+          }
         ),
         // Kolom label ADDRESS / PHONE
         noBorderCell(
@@ -192,13 +246,21 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               children: [new TextRun({ text: "PHONE", bold: true, size: 16 })],
             }),
           ],
-          12
+          12,
+          {
+            borders: {
+              top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+              bottom: headerBottomBorder,
+              left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+              right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+            },
+          }
         ),
-        // Kolom garis pembatas vertikal (border kiri saja)
+        // Kolom garis pembatas vertikal (border kiri saja + bawah)
         noBorderCell([new Paragraph({ children: [] })], 3, {
           borders: {
             top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
-            bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+            bottom: headerBottomBorder,
             left: { style: BorderStyle.SINGLE, size: 6, color: "999999" },
             right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
           },
@@ -230,7 +292,15 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               ],
             }),
           ],
-          63
+          63,
+          {
+            borders: {
+              top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+              bottom: headerBottomBorder,
+              left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+              right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+            },
+          }
         ),
       ],
     });
@@ -240,7 +310,9 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       rows: [headerTableRow],
       borders: {
         top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
-        bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+        // Border bawah tabel dinyalain beneran (bukan garis paragraf manual) - ini
+        // properti tabel native, jadi nggak akan hilang pas dikonversi ke PDF/format lain.
+        bottom: { style: BorderStyle.SINGLE, size: 6, color: "000000" },
         left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
         right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
         insideHorizontal: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
@@ -267,21 +339,25 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       },
       sections: [
         {
-          properties: {},
+          properties: {
+            // Margin disamain persis proporsi preview HTML (px-20 pt-10 pb-16 pada
+            // halaman 794px @ 96dpi) - konversi 1px = 15 twips.
+            page: {
+              margin: {
+                top: 600,    // pt-10 = 40px
+                bottom: 960, // pb-16 = 64px
+                left: 1200,  // px-20 = 80px
+                right: 1200, // px-20 = 80px
+              },
+            },
+          },
           children: [
             headerTable,
 
-            // Garis pemisah tipis hitam di bawah header (sesuai border-b preview)
+            // Jarak setelah tabel header sebelum judul surat (border-nya sudah
+            // ditempel langsung ke tabel di atas, jadi di sini cukup spacer polos)
             new Paragraph({
-              spacing: { before: 100, after: 400 },
-              border: {
-                bottom: {
-                  color: "000000",
-                  space: 1,
-                  value: "single",
-                  sz: 6,
-                } as any,
-              },
+              spacing: { before: 0, after: 360 },
               children: [],
             }),
 
@@ -488,9 +564,68 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     }
   };
 
+  // Buka surat yang SUDAH tersimpan (dari tabel daftar) ke layar
+  // editor+pratinjau yang sama dipakai buat bikin surat baru - jadi
+  // Pratinjau, Download Word/PDF, dan Edit semuanya lewat satu layar ini.
+  const handleDeletePaklaring = (item: Paklaring) => {
+    if (!window.confirm(`Hapus surat Paklaring "${item.nomorSurat}" (${item.nama})? Tindakan ini tidak bisa dibatalkan.`)) return;
+    setPaklaring((prev) => prev.filter((p) => p.id !== item.id));
+    // Kalau surat yang lagi dibuka di editor kebetulan yang barusan dihapus, tutup editornya juga
+    if (editingId === item.id) {
+      setShowForm(false);
+      setEditingId(null);
+    }
+  };
+
+  const handleOpenSaved = (item: Paklaring) => {
+    setEditingId(item.id);
+    setNomorSurat(item.nomorSurat);
+    setNamaPT(item.namaPT);
+    setKota(item.kota);
+    setTanggalMulai(item.tanggalMulai);
+    setTanggalSelesai(item.tanggalSelesai);
+    setNamaTTD(item.namaTTD);
+    setJabatanTTD(item.jabatanTTD);
+    setSelected({
+      id: -1, // -1 = penanda "bukan dari dropdown daftar karyawan aktif", tetap valid dipakai buat cetak
+      nama: item.nama,
+      nik: item.nik,
+      jabatan: item.jabatan,
+      tanggalMasuk: "",
+    });
+    setShowForm(true);
+  };
+
   const simpanPaklaring = () => {
     if (!selected || !nomorSurat) {
       alert("Lengkapi data karyawan dan nomor surat terlebih dahulu.");
+      return;
+    }
+
+    if (editingId !== null) {
+      // Mode edit: update surat yang sudah ada, bukan bikin entri baru.
+      setPaklaring((prev) =>
+        prev.map((p) =>
+          p.id === editingId
+            ? {
+                ...p,
+                nomorSurat,
+                nama: selected.nama,
+                jabatan: selected.jabatan,
+                nik: selected.nik,
+                namaPT,
+                kota,
+                tanggalMulai,
+                tanggalSelesai,
+                namaTTD,
+                jabatanTTD,
+              }
+            : p
+        )
+      );
+      alert("Paklaring berhasil diperbarui.");
+      setShowForm(false);
+      setEditingId(null);
       return;
     }
 
@@ -502,6 +637,13 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       nama: selected.nama,
       jabatan: selected.jabatan,
       tanggal: new Date().toISOString().slice(0, 10),
+      nik: selected.nik,
+      namaPT,
+      kota,
+      tanggalMulai,
+      tanggalSelesai,
+      namaTTD,
+      jabatanTTD,
     };
     setPaklaring((prev) => [newEntry, ...prev]);
 
@@ -535,7 +677,18 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
             <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Surat Pengalaman Kerja Karyawan</span>
           </div>
           <button
-            onClick={() => setShowForm(true)}
+            onClick={() => {
+              setEditingId(null);
+              setSelected(null);
+              setNomorSurat("");
+              setNamaPT("");
+              setKota("");
+              setTanggalMulai("");
+              setTanggalSelesai("");
+              setNamaTTD("");
+              setJabatanTTD("");
+              setShowForm(true);
+            }}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -604,9 +757,22 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
                   <td className="py-3 px-4 text-slate-600">{item.jabatan}</td>
                   <td className="py-3 px-4 text-slate-600">{item.tanggal}</td>
                   <td className="py-3 px-4 text-right">
-                    <button className="p-1 hover:bg-blue-50 text-slate-500 hover:text-blue-600 rounded transition-colors" title="Lihat Surat">
-                      <FileText className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => handleOpenSaved(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 text-[10px] font-bold rounded transition-colors"
+                        title="Pratinjau / Edit / Download Surat"
+                      >
+                        <FileText className="w-3.5 h-3.5" /> Pratinjau
+                      </button>
+                      <button
+                        onClick={() => handleDeletePaklaring(item)}
+                        className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-500 hover:text-rose-700 rounded transition-colors"
+                        title="Hapus Surat"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -634,14 +800,16 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <button
-          onClick={() => setShowForm(false)}
+          onClick={() => { setShowForm(false); setEditingId(null); }}
           className="p-1.5 border border-slate-200 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
         <div>
-          <h2 className="text-sm font-bold text-slate-800">Buat Paklaring</h2>
-          <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Surat Pengalaman Kerja Baru</span>
+          <h2 className="text-sm font-bold text-slate-800">{editingId !== null ? 'Pratinjau / Edit Paklaring' : 'Buat Paklaring'}</h2>
+          <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">
+            {editingId !== null ? 'Bisa diedit, lalu simpan ulang atau langsung download' : 'Surat Pengalaman Kerja Baru'}
+          </span>
         </div>
       </div>
 
@@ -749,7 +917,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
                 onClick={simpanPaklaring}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm"
               >
-                Simpan
+                {editingId !== null ? 'Simpan Perubahan' : 'Simpan'}
               </button>
 
               <button
@@ -773,7 +941,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
         <div className="flex justify-center bg-slate-200 rounded-xl p-8 overflow-auto">
           <div
             ref={previewRef}
-            className="bg-white w-[794px] min-h-[1123px] shadow-2xl px-20 py-16"
+            className="bg-white w-[794px] min-h-[1123px] shadow-2xl px-20 pt-10 pb-16"
             style={{
               fontFamily: "'Calibri', serif",
               fontSize: "11pt",
@@ -781,26 +949,23 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
             }}
           >
             {/* HEADER */}
-            <div className="flex justify-between items-start border-b border-black pb-2">
-              <img src="/logo.png" alt="Logo" className="w-28" />
+            <div className="flex justify-between items-center border-b border-black pb-4 gap-8">
+              <img src="/logo.png" alt="Logo" className="w-20 h-20 object-contain shrink-0" />
 
-              <div className="-mt-7">
-                <div className="flex text-[10px]">
-                  <div className="font-bold text-left w-16 leading-5">
-                    <div>ADDRESS</div>
-                    <div className="mt-3">PHONE</div>
-                  </div>
+              {/* Grid 3 kolom (label | divider | value) x 3 baris - biar ADDRESS/PHONE
+                  presisi sejajar sama baris teksnya masing-masing, bukan pakai margin tebakan. */}
+              <div className="grid grid-cols-[3.5rem_auto_1fr] gap-x-3 text-[11px] leading-[1.4]">
+                <div className="font-bold">ADDRESS</div>
+                <div className="border-l border-gray-500 row-span-3"></div>
+                <div>Jl. Mampang Prapatan Raya, No. 17 Blok G-H Lt.1</div>
 
-                  <div className="border-l border-gray-500 mx-3"></div>
-
-                  <div className="leading-4 text-[11px]">
-                    <div>Jl. Mampang Prapatan Raya, No. 17 Blok G-H Lt.1</div>
-                    <div className="whitespace-nowrap">
-                      Kel. Mampang Prapatan, Kec. Mampang Prapatan, Jakarta Selatan, 12790
-                    </div>
-                    <div className="mt-1">+62 21-798-2316</div>
-                  </div>
+                <div></div>
+                <div className="whitespace-nowrap">
+                  Kel. Mampang Prapatan, Kec. Mampang Prapatan, Jakarta Selatan, 12790
                 </div>
+
+                <div className="font-bold">PHONE</div>
+                <div>+62 21-798-2316</div>
               </div>
             </div>
 

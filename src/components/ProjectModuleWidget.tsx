@@ -1,19 +1,20 @@
 import React from 'react';
 import { 
-  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin
+  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check
 } from 'lucide-react';
 import { 
   KpiLeaderboardWidget, RecruitmentWidget, MandaysRecapWidget 
 } from './Widgets';
 import { WarningLetterWidget } from './WarningLetterWidget';
+import { ProjectInvoiceListWidget } from './Projectinvoicelistwidget';
 import { Role } from '../types';
 import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
 
 interface ProjectModuleWidgetProps {
   role: Role;
-  activeTab: 'rekrutmen' | 'kpi' | 'mandays' | 'sp';
-  setActiveTab: (tab: 'rekrutmen' | 'kpi' | 'mandays' | 'sp') => void;
+  activeTab: 'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice';
+  setActiveTab: (tab: 'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice') => void;
   rbacSettings?: Record<Role, Record<string, boolean>>;
   detailed?: boolean;
 }
@@ -25,15 +26,175 @@ export function ProjectModuleWidget({
   rbacSettings,
   detailed
 }: ProjectModuleWidgetProps) {
-  const { manpowerList } = useAppContext();
+  const {
+    manpowerList,
+    availableRoles: refRoles,
+    setAvailableRoles: setRefRoles,
+    availableProjects: refProjects,
+    setAvailableProjects: setRefProjects,
+    projectMeta,
+    setProjectMeta,
+  } = useAppContext();
   // Default to null, so it shows the project selection menu first
   const [selectedProject, setSelectedProject] = React.useState<string | null>(null);
 
-  // Compute available projects dynamically from the store
+  // Daftar situs yang ditampilkan di halaman ini = daftar referensi Project yang
+  // dikelola lewat "Kelola Role & Project" (bukan cuma proyek yang sudah ada
+  // manpower-nya) - supaya proyek yang BARU ditambah langsung muncul di sini juga,
+  // dengan headcount 0 sampai ada karyawan yang di-assign ke situ. Digabung juga
+  // sama proyek yang mungkin ada di data manpower tapi belum masuk referensi,
+  // biar nggak ada site yang "hilang" dari daftar.
   const availableProjects = React.useMemo(() => {
-    const projects = Array.from(new Set(manpowerList.map(m => m.project))).filter(Boolean);
-    return ['Semua', ...projects];
-  }, [manpowerList]);
+    const fromManpower = Array.from(new Set(manpowerList.map(m => m.project))).filter(Boolean);
+    const merged = Array.from(new Set([...refProjects, ...fromManpower]));
+    return ['Semua', ...merged];
+  }, [refProjects, manpowerList]);
+
+  // --------------------------------------------------------------------
+  // Kelola Role & Project - dipindahkan ke sini (depan Modul Proyek) dari
+  // Basis Data Payroll, karena referensi Role/Jabatan & Proyek ini dipakai
+  // di banyak tempat (Assign Gaji, Tambah Karyawan, dll), jadi lebih pas
+  // dikelola dari halaman Project. Datanya di context global, jadi tetap
+  // konek ke semua tempat lain yang pakai daftar ini.
+  // --------------------------------------------------------------------
+  const [showRoleProjectSettings, setShowRoleProjectSettings] = React.useState(false);
+  const [newRoleInput, setNewRoleInput] = React.useState("");
+  const [newProjectInput, setNewProjectInput] = React.useState("");
+
+  const handleAddRole = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newRoleInput.trim() && !refRoles.includes(newRoleInput.trim())) {
+      setRefRoles([...refRoles, newRoleInput.trim()]);
+      setNewRoleInput("");
+    }
+  };
+  const handleRemoveRole = (roleToRemove: string) => {
+    setRefRoles(refRoles.filter(r => r !== roleToRemove));
+  };
+  const handleAddProject = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newProjectInput.trim() && !refProjects.includes(newProjectInput.trim())) {
+      setRefProjects([...refProjects, newProjectInput.trim()]);
+      setNewProjectInput("");
+    }
+  };
+  const handleRemoveProject = (projectToRemove: string) => {
+    setRefProjects(refProjects.filter(p => p !== projectToRemove));
+  };
+
+  // Default kalau proyek belum pernah diisi PM/Divisi/Status-nya
+  const getProjectMeta = (proj: string) => projectMeta[proj] || { manager: '', divisi: '', status: 'Belum Mulai' as const };
+
+  // Pola Edit/Simpan (bukan langsung editable) - biar nggak gampang kesenggol.
+  // Klik "Edit" dulu baru bisa ubah, klik "Simpan" buat commit, atau "Batal" buat batalin.
+  const [editingMetaProject, setEditingMetaProject] = React.useState<string | null>(null);
+  const [metaDraft, setMetaDraft] = React.useState<{ manager: string; divisi: string; status: 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai' }>({ manager: '', divisi: '', status: 'Belum Mulai' });
+
+  const startEditMeta = (proj: string) => {
+    setEditingMetaProject(proj);
+    setMetaDraft(getProjectMeta(proj));
+  };
+  const cancelEditMeta = () => setEditingMetaProject(null);
+  const saveEditMeta = (proj: string) => {
+    setProjectMeta((prev) => ({ ...prev, [proj]: metaDraft }));
+    setEditingMetaProject(null);
+  };
+
+  const STATUS_BADGE_CLASS: Record<string, string> = {
+    'Belum Mulai': 'bg-slate-100 text-slate-600',
+    'Sedang Berjalan': 'bg-blue-100 text-blue-700',
+    'Selesai': 'bg-emerald-100 text-emerald-700',
+  };
+
+  const roleProjectPanel = (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+      <button
+        onClick={() => setShowRoleProjectSettings(!showRoleProjectSettings)}
+        className="flex items-center justify-center px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors border border-slate-200 gap-1.5"
+      >
+        <Settings className="w-3.5 h-3.5 text-slate-600" />
+        Kelola Role & Project
+      </button>
+
+      {showRoleProjectSettings && (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mt-3 space-y-4">
+          <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-2">Kelola Referensi Role & Project</h4>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Manage Roles */}
+            <div>
+              <h5 className="text-[10px] uppercase text-slate-500 font-bold mb-2">Daftar Role / Jabatan</h5>
+              <ul className="space-y-2 mb-3 max-h-32 overflow-y-auto">
+                {refRoles.map(r => (
+                  <li key={r} className="flex items-center justify-between bg-white px-2 py-1.5 rounded border border-slate-100 text-xs font-semibold text-slate-700">
+                    {r}
+                    <button onClick={() => handleRemoveRole(r)} className="text-slate-400 hover:text-rose-600 transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+                {refRoles.length === 0 && (
+                  <li className="text-[10px] text-slate-400 text-center py-2">Belum ada role</li>
+                )}
+              </ul>
+              <form onSubmit={handleAddRole} className="flex gap-2">
+                <input
+                  type="text"
+                  value={newRoleInput}
+                  onChange={(e) => setNewRoleInput(e.target.value)}
+                  placeholder="Tambah Role Baru..."
+                  className="flex-1 bg-white border border-slate-200 p-1.5 rounded text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+                <button type="submit" className="px-2.5 py-1.5 bg-slate-900 text-white rounded text-xs font-bold hover:bg-slate-800 transition-colors">
+                  Tambah
+                </button>
+              </form>
+            </div>
+
+            {/* Manage Projects */}
+            <div>
+              <h5 className="text-[10px] uppercase text-slate-500 font-bold mb-2">Daftar Lokasi Proyek</h5>
+              <ul className="space-y-2 mb-3 max-h-32 overflow-y-auto">
+                {refProjects.map(p => (
+                  <li key={p} className="flex items-center justify-between bg-white px-2 py-1.5 rounded border border-slate-100 text-xs font-semibold text-slate-700">
+                    {p}
+                    <button onClick={() => handleRemoveProject(p)} className="text-slate-400 hover:text-rose-600 transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+                {refProjects.length === 0 && (
+                  <li className="text-[10px] text-slate-400 text-center py-2">Belum ada project</li>
+                )}
+              </ul>
+              <form onSubmit={handleAddProject} className="flex gap-2">
+                <input
+                  type="text"
+                  value={newProjectInput}
+                  onChange={(e) => setNewProjectInput(e.target.value)}
+                  placeholder="Tambah Project Baru..."
+                  className="flex-1 bg-white border border-slate-200 p-1.5 rounded text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+                <button type="submit" className="px-2.5 py-1.5 bg-slate-900 text-white rounded text-xs font-bold hover:bg-slate-800 transition-colors">
+                  Tambah
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={() => setShowRoleProjectSettings(false)}
+              className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition-colors font-bold text-xs"
+            >
+              Tutup Referensi
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
   
   // Tab permissions based on the original module IDs
   const tabs = [
@@ -64,6 +225,13 @@ export function ProjectModuleWidget({
       name: 'Surat Peringatan', 
       desc: 'Compliance & Discipline',
       icon: AlertTriangle 
+    },
+    { 
+      id: 'invoice' as const, 
+      moduleId: 'm7',
+      name: 'Rekap Invoice', 
+      desc: 'Pelacakan Invoice Klien',
+      icon: Receipt 
     }
   ];
 
@@ -97,6 +265,8 @@ export function ProjectModuleWidget({
   if (selectedProject === null) {
     return (
       <div className="space-y-6">
+        {roleProjectPanel}
+
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-slate-50/50">
           <div className="flex items-center space-x-3">
             <div className="w-10 h-10 bg-blue-600/10 text-blue-600 rounded-xl flex items-center justify-center border border-blue-100 shrink-0">
@@ -124,6 +294,10 @@ export function ProjectModuleWidget({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/50">
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Nama Situs / Proyek</th>
+                  <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Project Manager</th>
+                  <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Divisi</th>
+                  <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Status</th>
+                  <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Edit Info</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Jumlah Manpower</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-right">Aksi</th>
                 </tr>
@@ -152,6 +326,94 @@ export function ProjectModuleWidget({
                           </div>
                         </div>
                       </td>
+                      {(() => {
+                        const isEditingRow = editingMetaProject === proj;
+                        const meta = getProjectMeta(proj);
+                        return (
+                          <>
+                            <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                              {proj === 'Semua' ? (
+                                <span className="text-slate-300 text-xs">-</span>
+                              ) : isEditingRow ? (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={metaDraft.manager}
+                                  onChange={(e) => setMetaDraft((d) => ({ ...d, manager: e.target.value }))}
+                                  placeholder="Nama PM..."
+                                  className="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                />
+                              ) : (
+                                <span className="text-xs font-medium text-slate-700">{meta.manager || <span className="text-slate-300">Belum diisi</span>}</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                              {proj === 'Semua' ? (
+                                <span className="text-slate-300 text-xs">-</span>
+                              ) : isEditingRow ? (
+                                <input
+                                  type="text"
+                                  value={metaDraft.divisi}
+                                  onChange={(e) => setMetaDraft((d) => ({ ...d, divisi: e.target.value }))}
+                                  placeholder="Divisi..."
+                                  className="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                />
+                              ) : (
+                                <span className="text-xs font-medium text-slate-700">{meta.divisi || <span className="text-slate-300">Belum diisi</span>}</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                              {proj === 'Semua' ? (
+                                <span className="text-slate-300 text-xs">-</span>
+                              ) : isEditingRow ? (
+                                <select
+                                  value={metaDraft.status}
+                                  onChange={(e) => setMetaDraft((d) => ({ ...d, status: e.target.value as 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai' }))}
+                                  className="bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-[10px] font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                >
+                                  <option value="Belum Mulai">Belum Mulai</option>
+                                  <option value="Sedang Berjalan">Sedang Berjalan</option>
+                                  <option value="Selesai">Selesai</option>
+                                </select>
+                              ) : (
+                                <span className={cn("inline-block px-2.5 py-1 rounded-full text-[10px] font-bold", STATUS_BADGE_CLASS[meta.status])}>
+                                  {meta.status}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                              {proj === 'Semua' ? (
+                                <span className="text-slate-300 text-xs">-</span>
+                              ) : isEditingRow ? (
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    onClick={() => saveEditMeta(proj)}
+                                    className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 rounded transition-colors"
+                                    title="Simpan"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={cancelEditMeta}
+                                    className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded transition-colors"
+                                    title="Batal"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={() => startEditMeta(proj)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-bold rounded-lg transition-colors"
+                                  title="Edit Project Manager, Divisi, & Status"
+                                >
+                                  <Pencil className="w-3 h-3" /> Edit
+                                </button>
+                              )}
+                            </td>
+                          </>
+                        );
+                      })()}
                       <td className="px-4 py-3 text-center">
                         <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-md bg-white border border-slate-200 text-[10px] font-mono font-semibold text-slate-600 shadow-sm">
                           {headcount}
@@ -269,6 +531,20 @@ export function ProjectModuleWidget({
         )}
         {activeTab === 'sp' && (
           <WarningLetterWidget role={role} detailed={true} filterProject={selectedProject} />
+        )}
+        {activeTab === 'invoice' && (
+          <div className="space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-emerald-500" />
+                List Invoice
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Rekap tagihan per termin (read-only) - Fix Cost, Var Cost, Management Fee (5%), Pph23 (2%), dan status pembayaran. Data yang sama dengan Pelacakan Invoice Klien.
+              </p>
+            </div>
+            <ProjectInvoiceListWidget role={role} />
+          </div>
         )}
       </div>
     </div>

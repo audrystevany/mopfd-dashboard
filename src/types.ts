@@ -28,9 +28,13 @@ export interface InsuranceData {
 
 export interface InvoiceData {
   id: string;
-  client: string;
-  amount: number;
-  status: 'Draft' | 'Submitted' | 'Approved' | 'Paid';
+  tanggal: string;       // YYYY-MM-DD
+  kodeProject: string;
+  rekTujuan: string;
+  fixCost: number;
+  varCost: number;
+  remark: string;
+  status: 'Sudah Terbayar' | 'Belum Terbayar';
 }
 
 export interface RecruitmentData {
@@ -62,6 +66,8 @@ export interface Employee {
   birthDate: string;
   phone: string;
   email: string;
+  address?: string;              // alamat domisili
+  emergencyContactPhone?: string; // nomor kontak darurat (beda dari nomor HP karyawan sendiri)
   role?: string;
   project?: string;
   basicSalary?: number;
