@@ -100,6 +100,22 @@ export default function App() {
   const [rbacSettings, setRbacSettings] = useState<Record<Role, Record<string, boolean>>>(DEFAULT_MODULE_ACCESS);
   const [projectActiveTab, setProjectActiveTab] = useState<'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice'>('rekrutmen');
 
+  // Container scroll utama - dipakai buat auto scroll ke atas tiap kali pindah
+  // workspace/tab/sub-tab, biar nggak "nyangkut" di posisi scroll halaman
+  // sebelumnya waktu pindah ke board/tab lain.
+  const mainScrollRef = React.useRef<HTMLElement>(null);
+  React.useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [activeWorkspace, operationsTab, financeTab, salarySubTab, governanceTab, projectActiveTab]);
+
+  // Counter yang naik tiap kali tombol navigasi (workspace/tab/sub-tab) diklik -
+  // dipakai sebagai bagian dari `key` motion.div utama, jadi konten di-remount
+  // fresh tiap navigasi, TERMASUK pas klik ulang tab yang sudah aktif. Ini yang
+  // bikin "Project" (atau tab manapun) selalu balik ke halaman awalnya sendiri,
+  // bukan nyangkut di sub-halaman dalam yang terakhir dibuka.
+  const [navKey, setNavKey] = React.useState(0);
+  const bumpNav = () => setNavKey((k) => k + 1);
+
   // Unified simulation metrics or notification toast
   const [toast, setToast] = useState<{ text: string; type: 'info' | 'success' | 'warning' } | null>(null);
 
@@ -256,6 +272,7 @@ export default function App() {
                   <button
                     key={ws.id}
                     onClick={() => {
+                      bumpNav();
                       setActiveWorkspace(ws.id);
                       triggerToast(`Membuka perspektif: ${ws.name}`, 'info');
                     }}
@@ -366,7 +383,7 @@ export default function App() {
               return (
                 <button
                   key={ws.id}
-                  onClick={() => setActiveWorkspace(ws.id)}
+                  onClick={() => { bumpNav(); setActiveWorkspace(ws.id); }}
                   className={cn(
                     "px-3.5 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer",
                     active ? "bg-slate-900 text-white shadow-md" : "bg-white text-slate-600 border border-slate-200"
@@ -380,12 +397,12 @@ export default function App() {
           </div>
 
           {/* Content Scroll Viewport */}
-          <main className="flex-1 overflow-y-auto p-6 md:p-8 space-y-8 bg-slate-50/50">
+          <main ref={mainScrollRef} className="flex-1 overflow-y-auto p-6 md:p-8 space-y-8 bg-slate-50/50">
             
             {/* Perspective View Content Switcher */}
             <AnimatePresence mode="wait">
               <motion.div
-                key={`${activeWorkspace}-${role}`}
+                key={`${activeWorkspace}-${role}-${navKey}`}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
@@ -474,7 +491,7 @@ export default function App() {
                           
                           <div className="border-t border-slate-100 pt-4 mt-6">
                             <button 
-                              onClick={() => { setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('kpi'); }}
+                              onClick={() => { bumpNav(); setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('kpi'); }}
                               className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center cursor-pointer gap-1"
                             >
                               Lihat detail KPI & Leaderboard <ChevronRight className="w-3.5 h-3.5" />
@@ -523,7 +540,7 @@ export default function App() {
                               Sistem mencatat Anda memiliki 1 Surat Peringatan Aktif yang telah kedaluwarsa masa tindak lanjutnya (Masa evaluasi 6 bulan). Silakan hubungi pengawas lapangan Anda untuk proses penandatanganan pemutihan status atau perbaikan absensi mingguan.
                             </p>
                             <button 
-                              onClick={() => { setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('sp'); }}
+                              onClick={() => { bumpNav(); setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('sp'); }}
                               className="mt-3 text-xs font-bold text-rose-900 hover:underline flex items-center gap-1 cursor-pointer"
                             >
                               Buka Dokumen Formal Peringatan <ArrowRight className="w-3.5 h-3.5" />
@@ -537,10 +554,12 @@ export default function App() {
                         <SummaryCards 
                         role={role} 
                         onNavigate={() => {
+                          bumpNav();
                           setActiveWorkspace('operations');
                           setOperationsTab('database-karyawan')
                         }}
                         onNavigateMandays={() => {
+                          bumpNav();
                           setActiveWorkspace('operations');
                           setOperationsTab('projects');
                           setProjectActiveTab('mandays');
@@ -596,7 +615,7 @@ export default function App() {
 
                               <div className="space-y-3">
                                 <button 
-                                  onClick={() => { setActiveWorkspace('finance'); setFinanceTab('salary'); setSalarySubTab('basis-data'); }}
+                                  onClick={() => { bumpNav(); setActiveWorkspace('finance'); setFinanceTab('salary'); setSalarySubTab('basis-data'); }}
                                   className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
                                 >
                                   <div>
@@ -607,7 +626,7 @@ export default function App() {
                                 </button>
 
                                 <button 
-                                  onClick={() => { setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('rekrutmen'); }}
+                                  onClick={() => { bumpNav(); setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('rekrutmen'); }}
                                   className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
                                 >
                                   <div>
@@ -618,7 +637,7 @@ export default function App() {
                                 </button>
 
                                 <button 
-                                  onClick={() => { setActiveWorkspace('governance'); setGovernanceTab('rbac'); }}
+                                  onClick={() => { bumpNav(); setActiveWorkspace('governance'); setGovernanceTab('rbac'); }}
                                   className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
                                 >
                                   <div>
@@ -648,7 +667,7 @@ export default function App() {
                               <p className="text-[10px] text-slate-400 font-mono mt-0.5">DIREKAP SECARA KONSOLIDASI</p>
                             </div>
                             <button
-                              onClick={() => { setActiveWorkspace('operations'); setOperationsTab('attendance'); }}
+                              onClick={() => { bumpNav(); setActiveWorkspace('operations'); setOperationsTab('attendance'); }}
                               className="text-xs font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
                             >
                               Lihat Log Detail
@@ -670,7 +689,7 @@ export default function App() {
 
                     {hasAccess('m14') && (
                         <button
-                          onClick={() => setOperationsTab('projects')}
+                          onClick={() => { bumpNav(); setOperationsTab('projects'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             operationsTab === 'projects' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -682,7 +701,7 @@ export default function App() {
 
                     {hasAccess('m16') && (
                         <button
-                          onClick={() => setOperationsTab('database-karyawan')}
+                          onClick={() => { bumpNav(); setOperationsTab('database-karyawan'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             operationsTab === 'database-karyawan' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -694,7 +713,7 @@ export default function App() {
           
                       {hasAccess('m1') && (
                         <button
-                          onClick={() => setOperationsTab('attendance')}
+                          onClick={() => { bumpNav(); setOperationsTab('attendance'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             operationsTab === 'attendance' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -706,7 +725,7 @@ export default function App() {
 
                       {hasAccess('m14') && (
                         <button
-                          onClick={() => setOperationsTab('paklaring')}
+                          onClick={() => { bumpNav(); setOperationsTab('paklaring'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             operationsTab === 'paklaring' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -718,7 +737,7 @@ export default function App() {
 
                       {hasAccess('m1') && (
                         <button
-                          onClick={() => setOperationsTab('fit-to-work')}
+                          onClick={() => { bumpNav(); setOperationsTab('fit-to-work'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             operationsTab === 'fit-to-work' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -799,7 +818,7 @@ export default function App() {
                     <div className="flex border-b border-slate-200/80 gap-6 overflow-x-auto scrollbar-hide">
                       {hasAccess('m11') && (
                         <button
-                          onClick={() => setFinanceTab('base')}
+                          onClick={() => { bumpNav(); setFinanceTab('base'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             financeTab === 'base' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -811,7 +830,7 @@ export default function App() {
 
                       {hasAccess('m3') && (
                         <button
-                          onClick={() => setFinanceTab('salary')}
+                          onClick={() => { bumpNav(); setFinanceTab('salary'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             financeTab === 'salary' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -823,7 +842,7 @@ export default function App() {
 
                       {hasAccess('m5') && (
                         <button
-                          onClick={() => setFinanceTab('projection')}
+                          onClick={() => { bumpNav(); setFinanceTab('projection'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             financeTab === 'projection' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -835,7 +854,7 @@ export default function App() {
 
                       {hasAccess('m6') && (
                         <button
-                          onClick={() => setFinanceTab('compliance')}
+                          onClick={() => { bumpNav(); setFinanceTab('compliance'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             financeTab === 'compliance' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -847,7 +866,7 @@ export default function App() {
 
                       {hasAccess('m7') && (
                         <button
-                          onClick={() => setFinanceTab('invoice')}
+                          onClick={() => { bumpNav(); setFinanceTab('invoice'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             financeTab === 'invoice' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -875,7 +894,7 @@ export default function App() {
                           <div className="space-y-4">
                             <div className="flex items-center bg-slate-100 rounded-lg p-1 w-fit">
                               <button
-                                onClick={() => setSalarySubTab('bulanan')}
+                                onClick={() => { bumpNav(); setSalarySubTab('bulanan'); }}
                                 className={cn(
                                   "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
                                   salarySubTab === 'bulanan' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -884,7 +903,7 @@ export default function App() {
                                 Gaji Bulanan
                               </button>
                               <button
-                                onClick={() => setSalarySubTab('harian')}
+                                onClick={() => { bumpNav(); setSalarySubTab('harian'); }}
                                 className={cn(
                                   "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
                                   salarySubTab === 'harian' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -893,7 +912,7 @@ export default function App() {
                                 Gaji Harian & Kasbon
                               </button>
                               <button
-                                onClick={() => setSalarySubTab('mandays-payroll')}
+                                onClick={() => { bumpNav(); setSalarySubTab('mandays-payroll'); }}
                                 className={cn(
                                   "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
                                   salarySubTab === 'mandays-payroll' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -902,7 +921,7 @@ export default function App() {
                                 📊 Rekap Mandays & Payroll
                               </button>
                               <button
-                                onClick={() => setSalarySubTab('basis-data')}
+                                onClick={() => { bumpNav(); setSalarySubTab('basis-data'); }}
                                 className={cn(
                                   "px-3 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap",
                                   salarySubTab === 'basis-data' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -974,7 +993,7 @@ export default function App() {
                     <div className="flex border-b border-slate-200/80 gap-6 overflow-x-auto scrollbar-hide">
                       {hasAccess('m4') && (
                         <button
-                          onClick={() => setGovernanceTab('chart')}
+                          onClick={() => { bumpNav(); setGovernanceTab('chart'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             governanceTab === 'chart' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
@@ -986,7 +1005,7 @@ export default function App() {
 
                       {hasAccess('m10') && (
                         <button
-                          onClick={() => setGovernanceTab('rbac')}
+                          onClick={() => { bumpNav(); setGovernanceTab('rbac'); }}
                           className={cn(
                             "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
                             governanceTab === 'rbac' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"

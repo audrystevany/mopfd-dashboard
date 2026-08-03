@@ -34,10 +34,42 @@ export function InvoiceWidget({ role }: { role: Role }) {
 
   const updateEntry = (id: string, patch: Partial<InvoiceData>) => {
     setInvoiceList((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+    fetch(`/api/invoices/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).catch(() => {
+      console.warn('Gagal update Invoice ke backend.');
+    });
   };
 
-  const addEntry = () => setInvoiceList((prev) => [emptyEntry(), ...prev]);
-  const removeEntry = (id: string) => setInvoiceList((prev) => prev.filter((e) => e.id !== id));
+  const addEntry = () => {
+    const newEntry = emptyEntry();
+    setInvoiceList((prev) => [newEntry, ...prev]);
+    fetch('/api/invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        invoiceId: newEntry.id,
+        tanggal: newEntry.tanggal,
+        kodeProject: newEntry.kodeProject,
+        rekTujuan: newEntry.rekTujuan,
+        fixCost: newEntry.fixCost,
+        varCost: newEntry.varCost,
+        remark: newEntry.remark,
+        status: newEntry.status,
+      }),
+    }).catch(() => {
+      console.warn('Gagal simpan Invoice baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    });
+  };
+
+  const removeEntry = (id: string) => {
+    setInvoiceList((prev) => prev.filter((e) => e.id !== id));
+    fetch(`/api/invoices/${id}`, { method: 'DELETE' }).catch(() => {
+      console.warn('Gagal hapus Invoice di backend.');
+    });
+  };
 
   const filtered = invoiceList.filter((e) =>
     e.kodeProject.toLowerCase().includes(search.toLowerCase()) ||

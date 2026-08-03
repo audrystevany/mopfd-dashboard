@@ -167,6 +167,7 @@ export function FitToWorkWidget({ role }: { role: Role }) {
       checkedBy: draft.checkedBy,
       isFit,
     };
+    const alreadyExists = fitToWorkRecords.some((r) => r.manpowerId === modalEmployeeId && r.date === selectedDate);
     setFitToWorkRecords((prev) => {
       const idx = prev.findIndex((r) => r.manpowerId === modalEmployeeId && r.date === selectedDate);
       if (idx >= 0) {
@@ -176,6 +177,30 @@ export function FitToWorkWidget({ role }: { role: Role }) {
       }
       return [newEntry, ...prev];
     });
+
+    const payload = {
+      entryId: newEntry.id,
+      employeeId: newEntry.manpowerId,
+      date: newEntry.date,
+      items: newEntry.items,
+      notes: newEntry.notes,
+      checkedBy: newEntry.checkedBy,
+      isFit: newEntry.isFit,
+    };
+    if (alreadyExists) {
+      fetch(`/api/fit-to-work/${newEntry.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => console.warn('Gagal update Fit to Work ke backend.'));
+    } else {
+      fetch('/api/fit-to-work', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => console.warn('Gagal simpan Fit to Work baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.'));
+    }
+
     setModalEmployeeId(null);
   };
 

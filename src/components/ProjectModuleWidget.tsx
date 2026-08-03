@@ -38,6 +38,12 @@ export function ProjectModuleWidget({
   // Default to null, so it shows the project selection menu first
   const [selectedProject, setSelectedProject] = React.useState<string | null>(null);
 
+  // Scroll ke atas tiap kali pindah masuk/keluar detail satu proyek, biar nggak
+  // "nyangkut" di posisi scroll halaman sebelumnya.
+  React.useEffect(() => {
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [selectedProject]);
+
   // Daftar situs yang ditampilkan di halaman ini = daftar referensi Project yang
   // dikelola lewat "Kelola Role & Project" (bukan cuma proyek yang sudah ada
   // manpower-nya) - supaya proyek yang BARU ditambah langsung muncul di sini juga,

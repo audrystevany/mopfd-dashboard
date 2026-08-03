@@ -7,6 +7,7 @@ import {
 import { Card, CardTitle } from './Card';
 import { Role, Manpower, Employee, SalaryHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry } from '../types';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 
 export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: { role: Role; detailed?: boolean; onNavigate?: () => void }) {
@@ -140,6 +141,31 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
         changedBy,
         changedAt: nowIso,
       };
+
+      // Sync ke backend: tutup entry lama yang masih aktif (kalau ada), lalu bikin entry baru.
+      if (activeEntry) {
+        fetch(`/api/salary-history/${activeEntry.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ isActive: false, effectiveTo: addDaysStr(ubahGajiForm.effectiveFrom, -1) }),
+        }).catch(() => console.warn('Gagal update Riwayat Gaji lama ke backend.'));
+      }
+      fetch('/api/salary-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entryId: newEntry.id,
+          employeeId: newEntry.manpowerId,
+          amount: newEntry.amount,
+          effectiveFrom: newEntry.effectiveFrom,
+          effectiveTo: newEntry.effectiveTo,
+          isActive: newEntry.isActive,
+          reason: newEntry.reason || null,
+          changedBy: newEntry.changedBy,
+          changedAt: newEntry.changedAt,
+        }),
+      }).catch(() => console.warn('Gagal simpan Riwayat Gaji baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.'));
+
       return [newEntry, ...next];
     });
 
@@ -342,6 +368,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     // tersimpan, tidak dihapus/ditimpa.
     if (projectChanged && current) {
       const lastWorkDate = getLastWorkDate(id, current.project) || today;
+      const oldActivePlacement = projectHistory.find((p) => p.manpowerId === id && p.isActive);
       setProjectHistory((prev) => {
         const closed = prev.map((p) =>
           p.manpowerId === id && p.isActive ? { ...p, isActive: false, dateEnd: lastWorkDate } : p
@@ -354,6 +381,27 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
           dateEnd: null,
           isActive: true,
         };
+
+        if (oldActivePlacement) {
+          fetch(`/api/project-placements/${oldActivePlacement.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ isActive: false, dateEnd: lastWorkDate }),
+          }).catch(() => console.warn('Gagal update Riwayat Penempatan lama ke backend.'));
+        }
+        fetch('/api/project-placements', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entryId: newEntry.id,
+            employeeId: newEntry.manpowerId,
+            project: newEntry.project,
+            dateStart: newEntry.dateStart,
+            dateEnd: newEntry.dateEnd,
+            isActive: newEntry.isActive,
+          }),
+        }).catch(() => console.warn('Gagal simpan Riwayat Penempatan baru ke backend.'));
+
         return [newEntry, ...closed];
       });
     }
@@ -361,6 +409,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     // Role berubah (promosi/mutasi jabatan, terlepas dari proyeknya berubah atau tidak)
     // -> tutup riwayat jabatan lama, buka yang baru. Sama persis pola Riwayat Gaji & Proyek.
     if (roleChanged && current) {
+      const oldActiveRole = roleHistory.find((r) => r.manpowerId === id && r.isActive);
       setRoleHistory((prev) => {
         const closed = prev.map((r) =>
           r.manpowerId === id && r.isActive ? { ...r, isActive: false, dateEnd: today } : r
@@ -373,6 +422,27 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
           dateEnd: null,
           isActive: true,
         };
+
+        if (oldActiveRole) {
+          fetch(`/api/role-history/${oldActiveRole.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ isActive: false, dateEnd: today }),
+          }).catch(() => console.warn('Gagal update Riwayat Jabatan lama ke backend.'));
+        }
+        fetch('/api/role-history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entryId: newEntry.id,
+            employeeId: newEntry.manpowerId,
+            role: newEntry.role,
+            dateStart: newEntry.dateStart,
+            dateEnd: newEntry.dateEnd,
+            isActive: newEntry.isActive,
+          }),
+        }).catch(() => console.warn('Gagal simpan Riwayat Jabatan baru ke backend.'));
+
         return [newEntry, ...closed];
       });
     }
@@ -476,33 +546,67 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     // perlu klik "Tambah Karyawan" lagi di Absensi.
     addToTodayAttendance(newItem);
 
-    fetch("http://localhost:3000/api/manpower", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-user-role": "Super Admin",
-      },
-      body: JSON.stringify(newItem),
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error("Gagal menyimpan");
-        return res.json();
-      })
-      .then((saved) => {
-        setManpowerList((prev) => [saved, ...prev]);
-        resetAssignForm();
-        setShowAssignForm(false);
-        triggerNotification(`Gaji untuk ${selectedEmployee.fullName} berhasil disimpan ke database!`);
-      })
-      .catch((err) => {
-        console.error(err);
-        // Backend belum jalan -> tetap update lokal supaya alur kerja tidak
-        // buntu, tapi kasih tahu belum ke-persist ke server.
-        setManpowerList((prev) => [newItem, ...prev]);
-        resetAssignForm();
-        setShowAssignForm(false);
-        triggerNotification("Tersimpan di tampilan, tapi GAGAL disimpan ke server (cek backend).", "error");
-      });
+    // Update tampilan LANGSUNG (responsif), baru kirim ke backend.
+    setManpowerList((prev) => [newItem, ...prev]);
+    resetAssignForm();
+    setShowAssignForm(false);
+    triggerNotification(`Gaji untuk ${selectedEmployee.fullName} berhasil disimpan!`);
+
+    api.post('/api/manpower', {
+      employeeId: newItem.id,
+      name: newItem.name,
+      role: newItem.role,
+      project: newItem.project,
+      employeeType: newItem.employeeType || null,
+      status: newItem.status,
+      shift: newItem.shift || null,
+      overtimeHours: newItem.overtimeHours,
+      dailyRate: newItem.dailyRate || 0,
+      standbyRate: newItem.standbyRate || 0,
+      basicSalary: newItem.basicSalary || 0,
+      allowance: newItem.allowance || 0,
+      overtimeRate: newItem.overtimeRate || 0,
+    }).catch((err) => {
+      console.error('Gagal simpan manpower baru ke backend:', err);
+      // Rollback tampilan supaya nggak keliatan "berhasil" padahal nggak kesimpen di database
+      setManpowerList((prev) => prev.filter((m) => m.id !== newItem.id));
+      alert(`GAGAL menyimpan payroll ke database: ${err.message}\n\nData TIDAK tersimpan - coba lagi. Kemungkinan ID "${newItem.id}" sudah pernah dipakai sebelumnya (cek Prisma Studio).`);
+    });
+
+    // Sync genesis Riwayat Gaji ke backend juga (kalau ada nominal awal).
+    if (genesisAmount > 0) {
+      api.post('/api/salary-history', {
+        entryId: `SAL-${selectedEmployee.id}-${Date.now()}`,
+        employeeId: selectedEmployee.id,
+        amount: genesisAmount,
+        effectiveFrom: toTodayStr(),
+        effectiveTo: null,
+        isActive: true,
+        reason: 'Gaji awal saat assign ke Basis Data Payroll',
+        changedBy: role,
+        changedAt: new Date().toISOString(),
+      }).catch((err) => console.error('Gagal simpan Riwayat Gaji genesis ke backend:', err));
+    }
+
+    // Sync genesis Riwayat Penempatan Proyek ke backend.
+    api.post('/api/project-placements', {
+      entryId: `PLC-${selectedEmployee.id}-${Date.now()}`,
+      employeeId: selectedEmployee.id,
+      project: assignProject,
+      dateStart: toTodayStr(),
+      dateEnd: null,
+      isActive: true,
+    }).catch((err) => console.error('Gagal simpan Riwayat Penempatan genesis ke backend:', err));
+
+    // Sync genesis Riwayat Jabatan ke backend.
+    api.post('/api/role-history', {
+      entryId: `ROL-${selectedEmployee.id}-${Date.now()}`,
+      employeeId: selectedEmployee.id,
+      role: assignRole,
+      dateStart: toTodayStr(),
+      dateEnd: null,
+      isActive: true,
+    }).catch((err) => console.error('Gagal simpan Riwayat Jabatan genesis ke backend:', err));
   };
 
   const handleDelete = (id: string, name: string) => {

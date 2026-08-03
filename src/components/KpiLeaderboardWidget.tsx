@@ -62,8 +62,18 @@ export function KpiLeaderboardWidget({
       const newList = [...kpiList];
       newList[existingKpiIdx] = { ...newList[existingKpiIdx], score: Number(score), trend: newTrend };
       setKpiList(newList.sort((a, b) => b.score - a.score));
+      fetch(`/api/kpi/${manpower.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: Number(score), trend: newTrend }),
+      }).catch(() => console.warn('Gagal update KPI ke backend.'));
     } else {
       setKpiList([...kpiList, { id: manpower.id, name: manpower.name, score: Number(score), trend: newTrend }].sort((a, b) => b.score - a.score));
+      fetch('/api/kpi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kpiId: manpower.id, name: manpower.name, score: Number(score), trend: newTrend }),
+      }).catch(() => console.warn('Gagal simpan KPI baru ke backend.'));
     }
     
     setShowAddForm(false);

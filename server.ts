@@ -1,4 +1,16 @@
 import manpowerRoutes from "./routes/manpower";
+import employeeRoutes from "./routes/employee";
+import attendanceRoutes from "./routes/attendance";
+import warningLetterRoutes from "./routes/warningLetter";
+import invoiceRoutes from "./routes/invoice";
+import paklaringRoutes from "./routes/paklaring";
+import fitToWorkRoutes from "./routes/fitToWork";
+import roleHistoryRoutes from "./routes/roleHistory";
+import projectPlacementRoutes from "./routes/projectPlacement";
+import salaryHistoryRoutes from "./routes/salaryHistory";
+import kpiRoutes from "./routes/kpi";
+import insuranceRoutes from "./routes/insurance";
+import recruitmentRoutes from "./routes/recruitment";
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -42,6 +54,18 @@ async function startServer() {
   });
 
   app.use("/api/manpower", manpowerRoutes);
+  app.use("/api/employees", employeeRoutes);
+  app.use("/api/attendance", attendanceRoutes);
+  app.use("/api/warning-letters", warningLetterRoutes);
+  app.use("/api/invoices", invoiceRoutes);
+  app.use("/api/paklaring", paklaringRoutes);
+  app.use("/api/fit-to-work", fitToWorkRoutes);
+  app.use("/api/role-history", roleHistoryRoutes);
+  app.use("/api/project-placements", projectPlacementRoutes);
+  app.use("/api/salary-history", salaryHistoryRoutes);
+  app.use("/api/kpi", kpiRoutes);
+  app.use("/api/insurance", insuranceRoutes);
+  app.use("/api/recruitment", recruitmentRoutes);
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== 'production') {

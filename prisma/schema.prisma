@@ -23,11 +23,190 @@ model Manpower {
   name            String
   role            String
   project         String
-  status          String   @default("Hadir")
+  employeeType    String?  // 'Harian' | 'Bulanan'
+  status          String   @default("Hadir") // Hadir | Standby | Cuti | Dinas Luar | Sakit/Izin | Tidak Hadir
+  shift           String?  // 'Pagi' | 'Siang' | 'Pagi & Siang' - khusus karyawan Harian
   overtimeHours   Int      @default(0)
+  dailyRate       Float    @default(0) // rate harian, khusus karyawan Harian
+  standbyRate     Float    @default(0) // rate standby harian, khusus karyawan Harian
   basicSalary     Float    @default(0)
-  allowance       Float    @default(0)
+  allowance       Float    @default(0) // tunjangan (Rp/bulan)
   overtimeRate    Float    @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+model Employee {
+  id                    String   @id @default(uuid())
+  employeeId            String   @unique // ID yang dipakai/ditampilkan di frontend, mis. "EMP-001"
+  nik                   String   @unique
+  fullName              String
+  birthDate             String   // disimpan sebagai string "YYYY-MM-DD", konsisten sama format di frontend
+  phone                 String
+  email                 String?
+  address               String?
+  emergencyContactPhone String?
+  role                  String?
+  project               String?
+  basicSalary           Float?
+  overtimeRate          Float?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+// Satu baris = status kehadiran SATU karyawan di SATU tanggal (upsert lewat
+// kombinasi date+employeeId). Frontend nge-group ulang jadi { date, records[] }
+// per tanggal sendiri di sisi client.
+model AttendanceRecord {
+  id            String   @id @default(uuid())
+  date          String   // "YYYY-MM-DD"
+  employeeId    String   // merujuk ke Manpower.employeeId
+  name          String
+  role          String
+  project       String
+  employeeType  String?
+  status        String
+  shift         String?
+  overtimeHours Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([date, employeeId])
+}
+
+model WarningLetter {
+  id            String   @id @default(uuid())
+  letterId      String   @unique // ID surat yang dipakai/ditampilkan di frontend, mis. "SP-042/HRD-OP/VI/2026"
+  employeeId    String   // merujuk ke Manpower.employeeId
+  employeeName  String
+  project       String
+  role          String
+  type          String   // 'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist'
+  dateIssued    String   // "YYYY-MM-DD"
+  reason        String
+  status        String   @default("Aktif") // 'Aktif' | 'Selesai' | 'Batal'
+  notes         String?
+  authorizedBy  String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Invoice {
+  id          String   @id @default(uuid())
+  invoiceId   String   @unique // ID yang dipakai/ditampilkan di frontend, mis. "INV-1"
+  tanggal     String   // "YYYY-MM-DD"
+  kodeProject String
+  rekTujuan   String
+  fixCost     Float    @default(0)
+  varCost     Float    @default(0)
+  remark      String
+  status      String   @default("Belum Terbayar") // 'Sudah Terbayar' | 'Belum Terbayar'
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Paklaring {
+  id             String   @id @default(uuid())
+  suratId        String   @unique // ID surat yang ditampilkan di frontend (numerik, di-generate incremental)
+  nomorSurat     String   // nomor formal, mis. "001/SPK/VII/2026"
+  nama           String
+  nik            String
+  jabatan        String
+  tanggal        String   // "YYYY-MM-DD" - tanggal surat dibuat/disimpan
+  gelar          String   @default("Mr") // 'Mr' | 'Ms' | 'Mrs'
+  namaPT         String
+  kota           String
+  tanggalMulai   String   // "YYYY-MM-DD" - mulai kerja
+  tanggalSelesai String   // "YYYY-MM-DD" - selesai kerja
+  namaTTD        String
+  jabatanTTD     String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model FitToWorkEntry {
+  id          String   @id @default(uuid())
+  entryId     String   @unique // ID yang dipakai di frontend, mis. "FTW-MP-001-2026-08-02"
+  employeeId  String   // merujuk ke Manpower.employeeId
+  date        String   // "YYYY-MM-DD"
+  items       Json     // checklist kriteria: { key: boolean } - dinamis, jadi pakai Json
+  notes       String
+  checkedBy   String
+  isFit       Boolean
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model RoleHistoryEntry {
+  id         String   @id @default(uuid())
+  entryId    String   @unique // ID yang dipakai di frontend
+  employeeId String   // merujuk ke Manpower.employeeId
+  role       String
+  dateStart  String   // "YYYY-MM-DD"
+  dateEnd    String?  // null = masih aktif
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model ProjectPlacementEntry {
+  id         String   @id @default(uuid())
+  entryId    String   @unique // ID yang dipakai di frontend
+  employeeId String   // merujuk ke Manpower.employeeId
+  project    String
+  dateStart  String   // "YYYY-MM-DD"
+  dateEnd    String?  // null = masih aktif
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model SalaryHistoryEntry {
+  id            String   @id @default(uuid())
+  entryId       String   @unique // ID yang dipakai di frontend
+  employeeId    String   // merujuk ke Manpower.employeeId
+  amount        Float
+  effectiveFrom String   // "YYYY-MM-DD"
+  effectiveTo   String?  // null = masih aktif
+  isActive      Boolean  @default(true)
+  reason        String?
+  changedBy     String
+  changedAt     String   // ISO datetime, dikirim dari frontend
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model KpiData {
+  id        String   @id @default(uuid())
+  kpiId     String   @unique // ID yang dipakai di frontend
+  name      String
+  score     Float
+  trend     String   // 'up' | 'down' | 'flat'
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model InsuranceData {
+  id                   String   @id @default(uuid())
+  employeeId           String   @unique // merujuk ke Manpower.employeeId
+  employeeName         String
+  bpjsKetenagakerjaan  String   // 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif'
+  bpjsKesehatan        String   // 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif'
+  lastChecked          String   // "YYYY-MM-DD"
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model ProjectRecruitment {
+  id            String   @id @default(uuid())
+  reqId         String   @unique // ID yang dipakai di frontend, mis. "REQ-001"
+  project       String
+  role          String
+  target        Int
+  fulfilled     Int      @default(0)
+  status        String   // 'Open' | 'Completed' | 'Delayed'
+  priority      String   // 'High' | 'Medium' | 'Low'
+  requestedDate String   // "YYYY-MM-DD"
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }

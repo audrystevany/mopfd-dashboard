@@ -34,26 +34,44 @@ export function InsuranceWidget({ role }: { role: Role }) {
   const canEditInsurance = role === 'Super Admin' || role === 'HR & Payroll Mgr';
 
   const handleUpdateStatus = (manpowerId: string, type: 'tk' | 'kes', newStatus: 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif') => {
+    const today = new Date().toISOString().split('T')[0];
     setInsuranceList(prev => prev.map(item => {
       if (item.manpowerId === manpowerId) {
         return {
           ...item,
           bpjsKetenagakerjaan: type === 'tk' ? newStatus : item.bpjsKetenagakerjaan,
           bpjsKesehatan: type === 'kes' ? newStatus : item.bpjsKesehatan,
-          lastChecked: new Date().toISOString().split('T')[0]
+          lastChecked: today
         };
       }
       return item;
     }));
+    fetch(`/api/insurance/${manpowerId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(type === 'tk' ? { bpjsKetenagakerjaan: newStatus } : { bpjsKesehatan: newStatus }),
+        lastChecked: today,
+      }),
+    }).catch(() => console.warn('Gagal update status Asuransi/BPJS ke backend.'));
   };
 
   const handleBulkRenew = () => {
+    const today = new Date().toISOString().split('T')[0];
     setInsuranceList(prev => prev.map(item => ({
       ...item,
       bpjsKetenagakerjaan: 'Aktif',
       bpjsKesehatan: 'Aktif',
-      lastChecked: new Date().toISOString().split('T')[0]
+      lastChecked: today
     })));
+    // Update satu-satu ke backend (fire-and-forget, nggak nunggu semuanya selesai)
+    insuranceList.forEach((item) => {
+      fetch(`/api/insurance/${item.manpowerId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bpjsKetenagakerjaan: 'Aktif', bpjsKesehatan: 'Aktif', lastChecked: today }),
+      }).catch(() => console.warn('Gagal renew Asuransi/BPJS ke backend.'));
+    });
     alert("Semua status BPJS karyawan berhasil diselaraskan menjadi AKTIF.");
   };
 

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState, useRef } from "react";
 import { Plus, ArrowLeft, Search, FileText, Trash2 } from "lucide-react";
 import { Role } from "../types";
 import { Card, CardTitle } from "./Card";
-import axios from "axios";
 import html2canvas from "html2canvas-pro";
 import jsPDF from "jspdf";
 import {
@@ -19,13 +18,14 @@ import {
   VerticalAlign,
 } from "docx";
 import { saveAs } from "file-saver";
+import { useAppContext } from "../store";
 
 interface PaklaringWidgetProps {
   role: Role;
 }
 
 interface Employee {
-  id: number;
+  id: string;
   nama: string;
   nik: string;
   jabatan: string;
@@ -38,6 +38,7 @@ interface Paklaring {
   nama: string;
   jabatan: string;
   tanggal: string;
+  gelar: "Mr" | "Ms" | "Mrs";
   // Field lengkap - disimpan juga supaya surat yang udah tersimpan bisa dibuka
   // lagi buat Pratinjau, Download Word/PDF, atau diedit ulang.
   nik: string;
@@ -69,14 +70,34 @@ const noBorderCell = (
   });
 
 export function PaklaringWidget({ role }: PaklaringWidgetProps) {
+  const { employees: realEmployees, projectHistory } = useAppContext();
   const [showForm, setShowForm] = useState(false);
 
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  // Daftar karyawan buat dropdown Paklaring sekarang KONEK ke Database Karyawan
+  // asli (bukan data contoh sendiri lagi) - "jabatan" diambil dari role yang
+  // sudah di-assign di Basis Data Payroll, "tanggalMasuk" diambil dari
+  // penempatan proyek paling awal (kalau ada riwayatnya).
+  const employees: Employee[] = useMemo(() => {
+    return realEmployees.map((e) => {
+      const placements = projectHistory
+        .filter((p) => p.manpowerId === e.id)
+        .sort((a, b) => a.dateStart.localeCompare(b.dateStart));
+      return {
+        id: e.id,
+        nama: e.fullName,
+        nik: e.nik,
+        jabatan: e.role || "Belum di-assign",
+        tanggalMasuk: placements[0]?.dateStart || "",
+      };
+    });
+  }, [realEmployees, projectHistory]);
+
   const [paklaring, setPaklaring] = useState<Paklaring[]>([]);
   const [search, setSearch] = useState("");
   const [filterStartDate, setFilterStartDate] = useState("");
   const [filterEndDate, setFilterEndDate] = useState("");
   const [selected, setSelected] = useState<Employee | null>(null);
+  const [gelar, setGelar] = useState<"Mr" | "Ms" | "Mrs">("Mr");
   const [editingId, setEditingId] = useState<number | null>(null);
 
   const [nomorSurat, setNomorSurat] = useState("");
@@ -92,32 +113,31 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   const previewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // nanti diganti fetch API
-    setEmployees([
-      {
-        id: 1,
-        nama: "Muhammad Rifqi Romadloni",
-        nik: "MP001",
-        jabatan: "HSE Officer",
-        tanggalMasuk: "2025-06-28",
-      },
-      {
-        id: 2,
-        nama: "Ahmad Fauzi",
-        nik: "MP002",
-        jabatan: "Welder",
-        tanggalMasuk: "2024-03-15",
-      },
-      {
-        id: 3,
-        nama: "Bagus Saputra",
-        nik: "MP003",
-        jabatan: "Electrician",
-        tanggalMasuk: "2023-09-01",
-      },
-    ]);
-
-    setPaklaring([
+    // Ambil data Paklaring asli dari backend. Kalau gagal (backend belum
+    // jalan), fallback ke 2 contoh data di bawah biar tetap bisa dites.
+    fetch('/api/paklaring')
+      .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+      .then((data: any[]) => {
+        const mapped: Paklaring[] = data.map((p) => ({
+          id: parseInt(p.suratId, 10),
+          nomorSurat: p.nomorSurat,
+          nama: p.nama,
+          jabatan: p.jabatan,
+          tanggal: p.tanggal,
+          nik: p.nik,
+          namaPT: p.namaPT,
+          kota: p.kota,
+          tanggalMulai: p.tanggalMulai,
+          tanggalSelesai: p.tanggalSelesai,
+          namaTTD: p.namaTTD,
+          jabatanTTD: p.jabatanTTD,
+          gelar: (p.gelar as "Mr" | "Ms" | "Mrs") || "Mr",
+        }));
+        setPaklaring(mapped);
+      })
+      .catch(() => {
+        console.warn('Gagal ambil data Paklaring dari backend, pakai data contoh dulu.');
+        setPaklaring([
       {
         id: 1,
         nomorSurat: "001/SPK/VII/2026",
@@ -131,6 +151,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
         tanggalSelesai: "2026-07-20",
         namaTTD: "Rayan Syah",
         jabatanTTD: "Director",
+        gelar: "Mr",
       },
       {
         id: 2,
@@ -145,8 +166,10 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
         tanggalSelesai: "2026-07-21",
         namaTTD: "Rayan Syah",
         jabatanTTD: "Director",
+        gelar: "Mr",
       },
-    ]);
+        ]);
+      });
   }, []);
 
   const filteredData = useMemo(() => {
@@ -160,12 +183,17 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     });
   }, [paklaring, search, filterStartDate, filterEndDate]);
 
-  const pilihKaryawan = (id: number) => {
+  const pilihKaryawan = (id: string) => {
     const emp = employees.find((e) => e.id === id);
     if (!emp) return;
     setSelected(emp);
     setTanggalMulai(emp.tanggalMasuk);
   };
+
+  // Kata ganti (he/she, his/her) ngikutin gelar yang dipilih, dipakai di isi surat
+  const pronoun = gelar === "Mr"
+    ? { subj: "he", poss: "his", subjCap: "He", reflexive: "himself" }
+    : { subj: "she", poss: "her", subjCap: "She", reflexive: "herself" };
 
   // ------------------------------------------------------------------
   // WORD DOWNLOAD — dibangun ulang supaya strukturnya sama persis
@@ -397,7 +425,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               spacing: { before: 200, after: 300 },
               children: [
                 new TextRun({
-                  text: `Mr. ${selected?.nama || "................................"}`,
+                  text: `${gelar}. ${selected?.nama || "................................"}`,
                   bold: true,
                   size: 28,
                 }),
@@ -425,7 +453,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               spacing: { before: 150, after: 200 },
               children: [
                 new TextRun({
-                  text: `During his time working with ${namaPT || "the company"}, he has shown his dedication and loyalty to the company, and has never done anything that may harm the company in any way.`,
+                  text: `During ${pronoun.poss} time working with ${namaPT || "the company"}, ${pronoun.subj} has shown ${pronoun.poss} dedication and loyalty to the company, and has never done anything that may harm the company in any way.`,
                 }),
               ],
             }),
@@ -435,7 +463,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               spacing: { before: 150, after: 200 },
               children: [
                 new TextRun({
-                  text: "In all aspects of his work, he has shown himself to be very helpful, self-motivated, responsible, and full of initiative. He has given an excellent professional service to our company.",
+                  text: `In all aspects of ${pronoun.poss} work, ${pronoun.subj} has shown ${pronoun.reflexive} to be very helpful, self-motivated, responsible, and full of initiative. ${pronoun.subjCap} has given an excellent professional service to our company.`,
                 }),
               ],
             }),
@@ -445,7 +473,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               spacing: { before: 150, after: 400 },
               children: [
                 new TextRun({
-                  text: "We are really grateful for the contribution that he made during his employment in our company, and we wish for his success in the future ahead.",
+                  text: `We are really grateful for the contribution that ${pronoun.subj} made during ${pronoun.poss} employment in our company, and we wish for ${pronoun.poss} success in the future ahead.`,
                 }),
               ],
             }),
@@ -575,6 +603,9 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       setShowForm(false);
       setEditingId(null);
     }
+    fetch(`/api/paklaring/${item.id}`, { method: 'DELETE' }).catch(() => {
+      console.warn('Gagal hapus Paklaring di backend.');
+    });
   };
 
   const handleOpenSaved = (item: Paklaring) => {
@@ -586,8 +617,9 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     setTanggalSelesai(item.tanggalSelesai);
     setNamaTTD(item.namaTTD);
     setJabatanTTD(item.jabatanTTD);
+    setGelar(item.gelar || "Mr");
     setSelected({
-      id: -1, // -1 = penanda "bukan dari dropdown daftar karyawan aktif", tetap valid dipakai buat cetak
+      id: "-1", // "-1" = penanda "bukan dari dropdown daftar karyawan aktif", tetap valid dipakai buat cetak
       nama: item.nama,
       nik: item.nik,
       jabatan: item.jabatan,
@@ -619,10 +651,30 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
                 tanggalSelesai,
                 namaTTD,
                 jabatanTTD,
+                gelar,
               }
             : p
         )
       );
+      fetch(`/api/paklaring/${editingId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nomorSurat,
+          nama: selected.nama,
+          nik: selected.nik,
+          jabatan: selected.jabatan,
+          namaPT,
+          kota,
+          tanggalMulai,
+          tanggalSelesai,
+          namaTTD,
+          jabatanTTD,
+          gelar,
+        }),
+      }).catch(() => {
+        console.warn('Gagal update Paklaring ke backend.');
+      });
       alert("Paklaring berhasil diperbarui.");
       setShowForm(false);
       setEditingId(null);
@@ -631,8 +683,9 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
 
     // Simpan ke daftar/draft lokal DULU - ini yang bikin surat langsung muncul di
     // tabel daftar Paklaring, terlepas dari backend nyala atau tidak.
+    const newId = paklaring.length > 0 ? Math.max(...paklaring.map((p) => p.id)) + 1 : 1;
     const newEntry: Paklaring = {
-      id: paklaring.length > 0 ? Math.max(...paklaring.map((p) => p.id)) + 1 : 1,
+      id: newId,
       nomorSurat,
       nama: selected.nama,
       jabatan: selected.jabatan,
@@ -644,25 +697,34 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       tanggalSelesai,
       namaTTD,
       jabatanTTD,
+      gelar,
     };
     setPaklaring((prev) => [newEntry, ...prev]);
 
-    // Best-effort simpan ke backend juga kalau ada - tapi UI tidak bergantung ke ini,
-    // jadi surat tetap kesimpen di draft meskipun backend belum jalan.
-    axios
-      .post("http://localhost:3001/api/paklaring", {
-        employeeId: selected.id,
-        nomorSurat,
-        namaPT,
-        kota,
-        tanggalMulai,
-        tanggalSelesai,
-        namaTTD,
-        jabatanTTD,
-      })
-      .catch(() => {
-        // Backend belum jalan - tidak apa-apa, sudah tersimpan di draft lokal.
-      });
+    // Simpan ke backend beneran (bukan localhost:3001 yang lama - itu backend
+    // yang nggak pernah ada. Sekarang nembak ke server yang sama, /api/paklaring).
+    fetch('/api/paklaring', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        suratId: String(newEntry.id),
+        nomorSurat: newEntry.nomorSurat,
+        nama: newEntry.nama,
+        nik: newEntry.nik,
+        jabatan: newEntry.jabatan,
+        tanggal: newEntry.tanggal,
+        namaPT: newEntry.namaPT,
+        kota: newEntry.kota,
+        tanggalMulai: newEntry.tanggalMulai,
+        tanggalSelesai: newEntry.tanggalSelesai,
+        namaTTD: newEntry.namaTTD,
+        jabatanTTD: newEntry.jabatanTTD,
+        gelar: newEntry.gelar,
+      }),
+    }).catch(() => {
+      // Backend belum jalan - tidak apa-apa, sudah tersimpan di draft lokal.
+      console.warn('Gagal simpan Paklaring baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    });
 
     alert("Paklaring berhasil disimpan ke draft.");
     setShowForm(false);
@@ -687,6 +749,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               setTanggalSelesai("");
               setNamaTTD("");
               setJabatanTTD("");
+              setGelar("Mr");
               setShowForm(true);
             }}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
@@ -848,7 +911,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
               <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pilih Karyawan</label>
               <select
                 className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
-                onChange={(e) => pilihKaryawan(Number(e.target.value))}
+                onChange={(e) => pilihKaryawan(e.target.value)}
               >
                 <option value="">Pilih...</option>
                 {employees.map((emp) => (
@@ -856,6 +919,19 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
                     {emp.nama}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Gelar</label>
+              <select
+                value={gelar}
+                onChange={(e) => setGelar(e.target.value as "Mr" | "Ms" | "Mrs")}
+                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
+              >
+                <option value="Mr">Mr.</option>
+                <option value="Ms">Ms.</option>
+                <option value="Mrs">Mrs.</option>
               </select>
             </div>
 
@@ -983,7 +1059,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
             <div className="mt-10">
               <p>This is to certify that:</p>
               <h2 className="text-center text-2xl font-bold my-6">
-                Mr. {selected?.nama || "................................"}
+                {gelar}. {selected?.nama || "................................"}
               </h2>
               <p>
                 Has been working at
@@ -993,20 +1069,20 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
                 <b>{tanggalSelesai || "........................"}</b>.
               </p>
               <p className="mt-2 text-left">
-                During his time working with
-                <b> {namaPT || "the company"}</b>, he has shown his dedication
+                During {pronoun.poss} time working with
+                <b> {namaPT || "the company"}</b>, {pronoun.subj} has shown {pronoun.poss} dedication
                 and loyalty to the company, and has never done anything that
                 may harm the company in any way.
               </p>
               <p className="mt-3 text-left">
-                In all aspects of his work, he has shown himself to be very
+                In all aspects of {pronoun.poss} work, {pronoun.subj} has shown {pronoun.reflexive} to be very
                 helpful, self-motivated, responsible, and full of initiative.
-                He has given an excellent professional service to our
+                {pronoun.subjCap} has given an excellent professional service to our
                 company.
               </p>
               <p className="mt-3 text-left">
-                We are really grateful for the contribution that he made
-                during his employment in our company, and we wish for his
+                We are really grateful for the contribution that {pronoun.subj} made
+                during {pronoun.poss} employment in our company, and we wish for {pronoun.poss}
                 success in the future ahead.
               </p>
             </div>

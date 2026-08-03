@@ -50,8 +50,14 @@ export function FeeCalculatorWidget({ role }: { role: Role }) {
   const grandTotal = baseCost + managementFee;
 
   const handleGenerateInvoice = () => {
-    const nextInvNum = invoiceList.length + 1;
-    const invId = `INV-2026-${String(nextInvNum).padStart(3, '0')}`;
+    // Berdasarkan angka tertinggi yang beneran ada, bukan jumlah baris - biar
+    // nggak nabrak ID yang udah kepakai di database.
+    const maxInvNum = invoiceList.reduce((max, inv) => {
+      const match = inv.id.match(/INV-2026-(\d+)/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return Math.max(max, num);
+    }, 0);
+    const invId = `INV-2026-${String(maxInvNum + 1).padStart(3, '0')}`;
 
     const newInvoice: InvoiceData = {
       id: invId,
@@ -67,6 +73,23 @@ export function FeeCalculatorWidget({ role }: { role: Role }) {
     setInvoiceList([newInvoice, ...invoiceList]);
     setGeneratedInvoiceId(invId);
     setInvoiceStatus('generated');
+
+    fetch('/api/invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        invoiceId: newInvoice.id,
+        tanggal: newInvoice.tanggal,
+        kodeProject: newInvoice.kodeProject,
+        rekTujuan: newInvoice.rekTujuan,
+        fixCost: newInvoice.fixCost,
+        varCost: newInvoice.varCost,
+        remark: newInvoice.remark,
+        status: newInvoice.status,
+      }),
+    }).catch(() => {
+      console.warn('Gagal simpan Invoice baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    });
   };
 
   return (

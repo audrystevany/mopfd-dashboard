@@ -224,6 +224,28 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
 
   // Upsert: kalau record buat orang ini di tanggal tsb belum ada di history (karena
   // tadinya cuma "virtual" dari roster), otomatis dibuatkan sekalian pas statusnya diubah.
+  // Kirim satu record absensi (upsert) ke backend - dipanggil abis local
+  // state di-update, biar tampilan tetap responsif nggak nunggu network dulu.
+  const syncAttendanceToBackend = (date: string, person: Manpower) => {
+    fetch('/api/attendance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date,
+        employeeId: person.id,
+        name: person.name,
+        role: person.role,
+        project: person.project,
+        employeeType: person.employeeType || null,
+        status: person.status,
+        shift: person.shift || null,
+        overtimeHours: person.overtimeHours || 0,
+      }),
+    }).catch(() => {
+      console.warn('Gagal simpan absensi ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    });
+  };
+
   const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
     if (!selectedDate) return;
     const person = currentRecords.find(m => m.id === id);
@@ -244,6 +266,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
+    syncAttendanceToBackend(selectedDate, { ...person, ...patch });
     triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`);
   };
 
@@ -264,6 +287,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, shift: nextShift }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
+    syncAttendanceToBackend(selectedDate, { ...person, shift: nextShift });
     triggerNotification(`Shift berhasil diubah menjadi ${nextShift}`);
   };
 
@@ -284,6 +308,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, overtimeHours: hours }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
+    syncAttendanceToBackend(selectedDate, { ...person, overtimeHours: hours });
     triggerNotification(`Overtime berhasil diubah menjadi ${hours} jam`);
   };
 

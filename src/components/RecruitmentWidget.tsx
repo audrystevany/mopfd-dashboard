@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
   PieChart, Pie, Cell, LineChart, Line
@@ -34,23 +34,28 @@ export function RecruitmentWidget({
 
   const { manpowerList, setManpowerList, availableRoles: refRoles, availableProjects: refProjects } = useAppContext();
 
-  // Local storage setup to make recruitment state persistent
-  const [recruitmentList, setRecruitmentList] = useState<ProjectRecruitment[]>(() => {
-    const saved = localStorage.getItem('hr_manpower_project_recruitment_v1');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // Fallback
-      }
-    }
-    return DEFAULT_PROJECT_RECRUITMENT;
-  });
+  // Ambil data Rekrutmen asli dari backend. Fallback ke DEFAULT_PROJECT_RECRUITMENT
+  // kalau backend belum jalan.
+  const [recruitmentList, setRecruitmentList] = useState<ProjectRecruitment[]>(DEFAULT_PROJECT_RECRUITMENT);
 
-  // Save to localStorage when changed
-  React.useEffect(() => {
-    localStorage.setItem('hr_manpower_project_recruitment_v1', JSON.stringify(recruitmentList));
-  }, [recruitmentList]);
+  useEffect(() => {
+    fetch('/api/recruitment')
+      .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+      .then((data: any[]) => {
+        const mapped: ProjectRecruitment[] = data.map((r) => ({
+          id: r.reqId,
+          project: r.project,
+          role: r.role,
+          target: r.target,
+          fulfilled: r.fulfilled,
+          status: r.status,
+          priority: r.priority,
+          requestedDate: r.requestedDate,
+        }));
+        setRecruitmentList(mapped);
+      })
+      .catch(() => console.warn('Gagal ambil data Rekrutmen dari backend, pakai data contoh dulu.'));
+  }, []);
 
   // UI state for search and filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -99,18 +104,23 @@ export function RecruitmentWidget({
 
   // Handle instan fulfill (+1)
   const handleInstantFulfill = (reqId: string) => {
+    let updatedReq: ProjectRecruitment | null = null;
     setRecruitmentList(prev => prev.map(req => {
       if (req.id === reqId) {
         const updatedFulfilled = Math.min(req.fulfilled + 1, req.target);
         const isCompleted = updatedFulfilled === req.target;
-        return {
-          ...req,
-          fulfilled: updatedFulfilled,
-          status: isCompleted ? 'Completed' : 'Open'
-        };
+        updatedReq = { ...req, fulfilled: updatedFulfilled, status: isCompleted ? 'Completed' : 'Open' };
+        return updatedReq;
       }
       return req;
     }));
+    if (updatedReq) {
+      fetch(`/api/recruitment/${reqId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fulfilled: (updatedReq as ProjectRecruitment).fulfilled, status: (updatedReq as ProjectRecruitment).status }),
+      }).catch(() => console.warn('Gagal update fulfillment Rekrutmen ke backend.'));
+    }
     const item = recruitmentList.find(r => r.id === reqId);
     if (item) {
       triggerNotification(`Fulfillment berhasil ditambahkan untuk posisi ${item.role} pada ${item.project}!`);
@@ -122,8 +132,14 @@ export function RecruitmentWidget({
     e.preventDefault();
     if (!hiringReq || !candidateName.trim()) return;
 
-    // 1. Add to manpowerList
-    const newId = `MP-${String(manpowerList.length + 1).padStart(3, '0')}`;
+    // 1. Add to manpowerList - ID dari angka tertinggi yang beneran ada, bukan
+    // jumlah baris, biar nggak nabrak ID yang udah kepakai di database.
+    const maxMpNum = manpowerList.reduce((max, m) => {
+      const match = m.id.match(/^MP-(\d+)$/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return Math.max(max, num);
+    }, 0);
+    const newId = `MP-${String(maxMpNum + 1).padStart(3, '0')}`;
     const newMan: Manpower = {
       id: newId,
       name: candidateName.trim(),
@@ -139,18 +155,40 @@ export function RecruitmentWidget({
     setManpowerList(prev => [...prev, newMan]);
 
     // 2. Increment fulfillment in recruitmentList
+    let updatedReq: ProjectRecruitment | null = null;
     setRecruitmentList(prev => prev.map(req => {
       if (req.id === hiringReq.id) {
         const updatedFulfilled = Math.min(req.fulfilled + 1, req.target);
         const isCompleted = updatedFulfilled === req.target;
-        return {
-          ...req,
-          fulfilled: updatedFulfilled,
-          status: isCompleted ? 'Completed' : 'Open'
-        };
+        updatedReq = { ...req, fulfilled: updatedFulfilled, status: isCompleted ? 'Completed' : 'Open' };
+        return updatedReq;
       }
       return req;
     }));
+    if (updatedReq) {
+      fetch(`/api/recruitment/${hiringReq.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fulfilled: (updatedReq as ProjectRecruitment).fulfilled, status: (updatedReq as ProjectRecruitment).status }),
+      }).catch(() => console.warn('Gagal update fulfillment Rekrutmen ke backend.'));
+    }
+
+    // Sync manpower baru ke backend juga
+    fetch('/api/manpower', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: newMan.id,
+        name: newMan.name,
+        role: newMan.role,
+        project: newMan.project,
+        status: newMan.status,
+        overtimeHours: newMan.overtimeHours,
+        basicSalary: newMan.basicSalary || 0,
+        allowance: newMan.allowance || 0,
+        overtimeRate: newMan.overtimeRate || 0,
+      }),
+    }).catch(() => console.warn('Gagal simpan manpower hasil hire ke backend.'));
 
     triggerNotification(`Karyawan baru "${candidateName.trim()}" (${hiringReq.role}) berhasil ditambahkan ke database & dipekerjakan pada ${hiringReq.project}!`);
     
@@ -170,8 +208,15 @@ export function RecruitmentWidget({
       return;
     }
 
+    // ID dari angka tertinggi yang beneran ada, bukan jumlah baris, biar nggak
+    // nabrak ID yang udah kepakai di database.
+    const maxReqNum = recruitmentList.reduce((max, r) => {
+      const match = r.id.match(/^REQ-(\d+)$/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return Math.max(max, num);
+    }, 0);
     const newReq: ProjectRecruitment = {
-      id: `REQ-${String(recruitmentList.length + 1).padStart(3, '0')}`,
+      id: `REQ-${String(maxReqNum + 1).padStart(3, '0')}`,
       project: finalProject,
       role: finalRole,
       target: newTarget,
@@ -184,6 +229,21 @@ export function RecruitmentWidget({
     setRecruitmentList(prev => [newReq, ...prev]);
     triggerNotification(`Permintaan rekrutmen ${newTarget}x ${finalRole} untuk ${finalProject} berhasil diajukan!`);
 
+    fetch('/api/recruitment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reqId: newReq.id,
+        project: newReq.project,
+        role: newReq.role,
+        target: newReq.target,
+        fulfilled: newReq.fulfilled,
+        status: newReq.status,
+        priority: newReq.priority,
+        requestedDate: newReq.requestedDate,
+      }),
+    }).catch(() => console.warn('Gagal simpan permintaan Rekrutmen baru ke backend.'));
+
     // Reset fields
     setCustomProject('');
     setCustomRole('');
@@ -195,6 +255,7 @@ export function RecruitmentWidget({
   const handleDeleteRequest = (id: string) => {
     if (confirm('Apakah Anda yakin ingin menghapus permintaan rekrutmen ini?')) {
       setRecruitmentList(prev => prev.filter(req => req.id !== id));
+      fetch(`/api/recruitment/${id}`, { method: 'DELETE' }).catch(() => console.warn('Gagal hapus Rekrutmen di backend.'));
       triggerNotification('Permintaan rekrutmen berhasil dihapus.');
     }
   };

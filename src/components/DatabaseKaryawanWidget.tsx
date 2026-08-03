@@ -3,6 +3,7 @@ import { Plus, Search, Edit2, Trash2, X, Eye, ShieldAlert, HeartPulse } from "lu
 import { Card, CardTitle } from "./Card";
 import { useAppContext } from "../store";
 import { cn } from "../lib/utils";
+import { api } from "../lib/api";
 import { Role, Employee, Manpower, WarningLetter, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from "../types";
 import { FIT_TO_WORK_ITEM_LABELS } from "./FittoWorkWidget";
 
@@ -58,7 +59,16 @@ export default function DatabaseKaryawanWidget({
       return;
     }
 
-    const nextId = `EMP-${String(employees.length + 1).padStart(3, "0")}`;
+    // ID di-generate dari angka TERTINGGI yang beneran ada di daftar, bukan dari
+    // jumlah baris (employees.length). Pakai length rawan tabrakan - misal ada
+    // yang kehapus atau data dari backend nggak pas sama urutan render, ID baru
+    // bisa "nabrak" ID yang udah kepakai di database (unique constraint error).
+    const maxNum = employees.reduce((max, e) => {
+      const match = e.id.match(/^EMP-(\d+)$/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return Math.max(max, num);
+    }, 0);
+    const nextId = `EMP-${String(maxNum + 1).padStart(3, "0")}`;
 
     const newEmployee: Employee = {
       id: nextId,
@@ -76,9 +86,28 @@ export default function DatabaseKaryawanWidget({
     // ("Kelola Base Data" -> "Assign Gaji"), supaya alurnya jelas: identitas
     // dulu di sini, urusan payroll baru diisi belakangan, tapi tetap
     // terhubung ke orang yang sama lewat ID yang sama.
+    // Update tampilan LANGSUNG (biar responsif, nggak nunggu network), lalu
+    // kirim ke backend supaya beneran kesimpen ke database - kalau nggak,
+    // data ini bakal ilang lagi begitu halaman di-refresh.
     setEmployees((prev) => [newEmployee, ...prev]);
     resetForm();
     setShowForm(false);
+
+    api.post('/api/employees', {
+      employeeId: newEmployee.id,
+      nik: newEmployee.nik,
+      fullName: newEmployee.fullName,
+      birthDate: newEmployee.birthDate,
+      phone: newEmployee.phone,
+      email: newEmployee.email || null,
+      address: newEmployee.address || null,
+      emergencyContactPhone: newEmployee.emergencyContactPhone || null,
+    }).catch((err) => {
+      console.error('Gagal simpan karyawan baru ke backend:', err);
+      // Rollback tampilan supaya nggak keliatan "berhasil" padahal nggak kesimpen
+      setEmployees((prev) => prev.filter((e) => e.id !== newEmployee.id));
+      alert(`Gagal menyimpan ke database: ${err.message}\n\nData TIDAK tersimpan. Coba periksa NIK/ID tidak duplikat, lalu ulangi.`);
+    });
   };
 
   const handleDelete = (id: string) => {
@@ -86,6 +115,11 @@ export default function DatabaseKaryawanWidget({
       // Hapus dari kedua context supaya tidak nyangkut di BaseDataManpowerWidget
       setEmployees((prev) => prev.filter((e) => e.id !== id));
       setManpowerList((prev) => prev.filter((m) => m.id !== id));
+
+      api.delete(`/api/employees/${id}`).catch((err) => {
+        console.error('Gagal hapus karyawan di backend:', err);
+        alert(`Gagal menghapus dari database: ${err.message}\n\nData mungkin muncul lagi kalau di-refresh.`);
+      });
     }
   };
 

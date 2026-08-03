@@ -97,6 +97,27 @@ export function WarningLetterWidget({
     };
 
     setWarningLetters([newSP, ...warningLetters]);
+
+    // Kirim juga ke backend biar beneran kesimpen ke database.
+    fetch('/api/warning-letters', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        letterId: newSP.id,
+        employeeId: newSP.manpowerId,
+        employeeName: newSP.manpowerName,
+        project: newSP.project,
+        role: newSP.role,
+        type: newSP.type,
+        dateIssued: newSP.dateIssued,
+        reason: newSP.reason,
+        status: newSP.status,
+        notes: newSP.notes || null,
+        authorizedBy: newSP.authorizedBy,
+      }),
+    }).catch(() => {
+      console.warn('Gagal simpan Surat Peringatan ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    });
     
     // Reset Form
     setShowAddForm(false);
@@ -120,12 +141,22 @@ export function WarningLetterWidget({
       }
       return letter;
     }));
+    fetch(`/api/warning-letters/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: nextStatus }),
+    }).catch(() => {
+      console.warn('Gagal update status Surat Peringatan ke backend.');
+    });
     triggerNotification(`Status Surat Peringatan diubah menjadi ${nextStatus}.`);
   };
 
   const handleDeleteSP = (id: string) => {
     if (confirm('Apakah Anda yakin ingin menghapus surat peringatan ini secara permanen dari sistem?')) {
       setWarningLetters(prev => prev.filter(letter => letter.id !== id));
+      fetch(`/api/warning-letters/${id}`, { method: 'DELETE' }).catch(() => {
+        console.warn('Gagal hapus Surat Peringatan di backend.');
+      });
       triggerNotification('Surat Peringatan berhasil dihapus dari sistem.');
     }
   };

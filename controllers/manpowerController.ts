@@ -35,7 +35,7 @@ export async function updateManpower(req: Request, res: Response) {
   try {
     const manpower = await prisma.manpower.update({
       where: {
-        id: req.params.id,
+        employeeId: req.params.id,
       },
       data: req.body,
     });
@@ -53,7 +53,7 @@ export async function deleteManpower(req: Request, res: Response) {
   try {
     await prisma.manpower.delete({
       where: {
-        id: req.params.id,
+        employeeId: req.params.id,
       },
     });
 
