@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft, HeartPulse, CheckCircle2, XCircle, AlertTriangle, X, ClipboardCheck
+  ArrowLeft, HeartPulse, CheckCircle2, XCircle, AlertTriangle, X, ClipboardCheck, Search
 } from 'lucide-react';
 import { Card, CardTitle } from './Card';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role, FitToWorkEntry } from '../types';
 
@@ -136,15 +137,25 @@ const emptyDraft = (): ChecklistDraft => ({
 const computeIsFit = (items: Record<string, boolean>): boolean => ALL_ITEMS.every((c) => !items[c.key]);
 
 export function FitToWorkWidget({ role }: { role: Role }) {
-  const { manpowerList, fitToWorkRecords, setFitToWorkRecords } = useAppContext();
+  const { manpowerList, fitToWorkRecords, setFitToWorkRecords, setEmployeeDetailTarget } = useAppContext();
 
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
-  const [selectedDate, setSelectedDate] = useState<string>(TODAY_STR);
+  // Tanggal dikunci ke hari ini - tetap dipakai sebagai penanda kapan
+  // pemeriksaan dilakukan, cuma nggak lagi bisa dipilih dari tampilan.
+  const selectedDate = TODAY_STR;
+  const [searchNama, setSearchNama] = useState('');
   const [modalEmployeeId, setModalEmployeeId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ChecklistDraft>(emptyDraft());
 
   const availableProjects = Array.from(new Set(manpowerList.map((m) => m.project)));
-  const projectManpower = selectedProject ? manpowerList.filter((m) => m.project === selectedProject) : [];
+  const projectManpower = selectedProject
+    ? manpowerList.filter((m) =>
+        m.project === selectedProject &&
+        (searchNama.trim() === '' ||
+          m.name.toLowerCase().includes(searchNama.trim().toLowerCase()) ||
+          m.role.toLowerCase().includes(searchNama.trim().toLowerCase()))
+      )
+    : [];
 
   const getEntry = (employeeId: string): FitToWorkEntry | null =>
     fitToWorkRecords.find((r) => r.manpowerId === employeeId && r.date === selectedDate) || null;
@@ -188,17 +199,9 @@ export function FitToWorkWidget({ role }: { role: Role }) {
       isFit: newEntry.isFit,
     };
     if (alreadyExists) {
-      fetch(`/api/fit-to-work/${newEntry.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }).catch(() => console.warn('Gagal update Fit to Work ke backend.'));
+      api.put(`/api/fit-to-work/${newEntry.id}`, payload).catch(() => console.warn('Gagal update Fit to Work ke backend.'));
     } else {
-      fetch('/api/fit-to-work', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }).catch(() => console.warn('Gagal simpan Fit to Work baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.'));
+      api.post('/api/fit-to-work', payload).catch(() => console.warn('Gagal simpan Fit to Work baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.'));
     }
 
     setModalEmployeeId(null);
@@ -252,7 +255,7 @@ export function FitToWorkWidget({ role }: { role: Role }) {
                       <td className="py-3 px-4 text-center font-bold text-slate-700">{count} org</td>
                       <td className="py-3 px-4 text-right">
                         <button
-                          onClick={() => { setSelectedProject(p); setSelectedDate(TODAY_STR); }}
+                          onClick={() => { setSelectedProject(p); setSearchNama(''); }}
                           className="px-3 py-1.5 bg-slate-900 text-white rounded text-[10px] font-bold hover:bg-slate-800 transition-colors"
                         >
                           Lihat Checklist
@@ -279,12 +282,16 @@ export function FitToWorkWidget({ role }: { role: Role }) {
               <CardTitle className="mb-0">Fit to Work - {selectedProject}</CardTitle>
               <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Checklist Kriteria Medis yang Menggugurkan Kelayakan Kerja</span>
             </div>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="bg-slate-50 border border-slate-200 text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-700"
-            />
+            <div className="relative shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchNama}
+                onChange={(e) => setSearchNama(e.target.value)}
+                placeholder="Cari nama karyawan..."
+                className="bg-slate-50 border border-slate-200 text-xs rounded-lg pl-8 pr-3 py-1.5 w-56 focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-700"
+              />
+            </div>
           </div>
 
           {/* Ringkasan */}
@@ -321,7 +328,7 @@ export function FitToWorkWidget({ role }: { role: Role }) {
                     const entry = getEntry(m.id);
                     return (
                       <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-3 px-4 font-bold text-slate-800">{m.name}</td>
+                        <td className="py-3 px-4 font-bold text-slate-800"><button onClick={() => setEmployeeDetailTarget(m.id)} className="hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{m.name}</button></td>
                         <td className="py-3 px-4 text-slate-600">{m.role}</td>
                         <td className="py-3 px-4 text-center">
                           {!entry ? (

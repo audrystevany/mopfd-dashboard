@@ -1,4 +1,4 @@
-export type Role = 'Super Admin' | 'C-Level / Direksi' | 'HR & Payroll Mgr' | 'Project Manager' | 'Manpower / Staff';
+export type Role = 'Super Admin' | 'Admin' | 'HR & Payroll Mgr' | 'Project Manager' | 'Manpower / Staff';
 
 export interface AbsensiData {
   status: string;
@@ -23,6 +23,9 @@ export interface InsuranceData {
   manpowerName: string;
   bpjsKetenagakerjaan: 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif';
   bpjsKesehatan: 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif';
+  // Tanggal karyawan ini TERAKHIR DIDAFTARKAN/diperpanjang BPJS-nya.
+  // Diisi manual - BPJS diperpanjang tiap bulan, dan pencatatannya dilakukan
+  // sendiri oleh admin, bukan otomatis dari sistem.
   lastChecked: string;
 }
 
@@ -34,7 +37,17 @@ export interface InvoiceData {
   fixCost: number;
   varCost: number;
   remark: string;
-  status: 'Sudah Terbayar' | 'Belum Terbayar';
+  status: 'Draft' | 'Submitted' | 'Approved' | 'Revision' | 'Done';
+  // Terintegrasi dari perhitungan payroll karyawan Harian (Gaji Harian +
+  // Standby + Overtime + Allowance, dijumlah semua karyawan). Nilai ini
+  // di-SNAPSHOT begitu invoice dibuat/difinalisasi - nggak ikut berubah lagi
+  // walau attendance/rate master diedit belakangan.
+  subtotalPayroll?: number;
+  managementFee?: number;      // 5% dari subtotalPayroll
+  grandTotalInvoice?: number;  // subtotalPayroll + managementFee
+  budget?: number;              // budget dari kantor buat proyek/periode ini
+  realisasi?: number;           // = grandTotalInvoice
+  selisihBudget?: number;       // budget - realisasi (negatif = over budget)
 }
 
 export interface RecruitmentData {
@@ -52,6 +65,10 @@ export interface Manpower {
   status: 'Hadir' | 'Standby' | 'Cuti' | 'Dinas Luar' | 'Sakit/Izin' | 'Tidak Hadir';
   shift?: 'Pagi' | 'Siang' | 'Pagi & Siang'; // hanya relevan untuk karyawan harian pada data absensi
   overtimeHours: number;
+  allowanceGiven?: boolean; // Allowance diberikan di hari/absensi ini - khusus karyawan Harian
+  // Rate di bawah ini hanya dipakai buat TAMPILAN/referensi cepat (mis. di
+  // Basis Data Payroll) - sumber kebenaran (master) ada di Employee.dailyRate
+  // dkk, diedit dari Database Karyawan.
   dailyRate?: number;   // rate harian, khusus karyawan Harian (Rp/hari kehadiran)
   standbyRate?: number; // rate standby harian, khusus karyawan Harian (Rp/hari standby)
   basicSalary?: number;
@@ -70,8 +87,15 @@ export interface Employee {
   emergencyContactPhone?: string; // nomor kontak darurat (beda dari nomor HP karyawan sendiri)
   role?: string;
   project?: string;
-  basicSalary?: number;
-  overtimeRate?: number;
+  employeeType?: 'Harian' | 'Bulanan'; // nentuin sistem gaji yang dipakai
+  basicSalary?: number;   // gaji bulanan, khusus tipe Bulanan
+  // Master rate payroll KHUSUS karyawan Harian - satu-satunya sumber rate,
+  // diisi/diedit dari sini aja (Detail Karyawan), dipakai buat SEMUA
+  // perhitungan payroll. Nggak bisa diedit lagi dari Atur Gaji atau Project.
+  dailyRate?: number;     // Gaji Harian (Full Day / Pagi & Siang)
+  standbyRate?: number;   // Rate Standby - nominal sendiri, TERPISAH dari Gaji Harian
+  overtimeRate?: number;  // Rate Overtime PER 0.5 JAM
+  allowance?: number;     // Allowance - ditambahkan kalau "diberikan" di attendance/payroll
 }
 
 export interface FitToWorkEntry {
@@ -114,6 +138,26 @@ export interface SalaryHistoryEntry {
   changedAt: string;           // ISO datetime - waktu perubahan tercatat
 }
 
+// Histori rate KHUSUS karyawan Harian - Gaji Harian/Standby/Overtime/Allowance
+// dijadiin SATU bundel per periode (bukan per field), soalnya biasanya berubah
+// bareng-bareng. Tiap kali rate diedit di Database Karyawan, entri lama
+// ditutup (effectiveTo diisi) dan entri baru dibuka mulai hari itu - jadi
+// hari-hari yang UDAH LEWAT tetap kepakein rate yang berlaku SAAT ITU, nggak
+// ikut berubah walau rate master sekarang udah beda.
+export interface RateHistoryEntry {
+  id: string;
+  manpowerId: string;
+  dailyRate: number;
+  standbyRate: number;
+  overtimeRate: number;
+  allowance: number;
+  effectiveFrom: string;       // YYYY-MM-DD
+  effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
+  isActive: boolean;
+  changedBy: string;
+  changedAt: string;
+}
+
 export interface WarningLetter {
   id: string;
   manpowerId: string;
@@ -126,4 +170,33 @@ export interface WarningLetter {
   status: 'Aktif' | 'Selesai' | 'Batal';
   notes?: string;
   authorizedBy: string;
+}
+
+// Tambahkan di file types.ts setelah tipe yang sudah ada
+
+// ============================================================================
+// SERTIFIKASI KARYAWAN
+// ============================================================================
+export interface CertificationEntry {
+  id: string;
+  employeeId: string;           // ID karyawan (relasi ke Employee/Manpower)
+  certificationName: string;    // Nama sertifikat (misal: "K3 Umum", "Welding", dll)
+  certificationType: string;    // Jenis sertifikat: "K3", "Keahlian", "Manajemen", "Teknis", "Lainnya"
+  issueDate: string;            // Tanggal terbit (YYYY-MM-DD)
+  expiryDate: string;           // Tanggal kadaluarsa (YYYY-MM-DD)
+  createdAt: string;            // ISO datetime
+  updatedAt: string;            // ISO datetime
+}
+
+// ============================================================================
+// EXTEND CONTEXT - tambahkan di AppContext atau store
+// ============================================================================
+// Tambahkan di bagian state AppContext:
+// certificationHistory: CertificationEntry[];
+// setCertificationHistory: React.Dispatch<React.SetStateAction<CertificationEntry[]>>;
+
+// Atau jika menggunakan store terpisah:
+export interface CertificationState {
+  certificationHistory: CertificationEntry[];
+  setCertificationHistory: (certs: CertificationEntry[] | ((prev: CertificationEntry[]) => CertificationEntry[])) => void;
 }

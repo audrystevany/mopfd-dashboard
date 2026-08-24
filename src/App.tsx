@@ -2,17 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { 
   Shield, LayoutDashboard, Calendar, Award, Coins, Network, 
   Calculator, ShieldCheck, FileText, UserPlus, BarChart3, Lock, CheckCircle2, AlertCircle,
-  Users, AlertTriangle, FileSpreadsheet, Briefcase, ChevronRight, HelpCircle, User, LogOut, ArrowRight, ClipboardCheck
+  Users, AlertTriangle, FileSpreadsheet, Briefcase, ChevronRight, HelpCircle, User, LogOut, ArrowRight, ClipboardCheck, Settings
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Role } from './types';
 import { 
-  AttendanceWidget, FeeCalculatorWidget, InsuranceWidget, 
+  AttendanceWidget, InsuranceWidget, 
   InvoiceWidget, KpiLeaderboardWidget, RecruitmentWidget, 
   SalaryWidget, SummaryCards, OrgChartWidget, MandaysRecapWidget
 } from './components/Widgets';
 import { BaseDataManpowerWidget } from './components/BaseDataManpowerWidget';
 import { RbacWidget } from './components/RbacWidget';
+import { UserManagementWidget } from './components/UserManagementWidget';
+import { MandaysStatusWidget } from './components/MandaysStatusWidget';
 import { WarningLetterWidget } from './components/WarningLetterWidget';
 import { ExportReportWidget } from './components/ExportReportWidget';
 import { ProjectModuleWidget } from './components/ProjectModuleWidget';
@@ -21,14 +23,23 @@ import  DatabaseKaryawanWidget  from './components/DatabaseKaryawanWidget';
 import { GajiHarianWidget } from './components/GajiHarianWidget';
 import { MandaysPayrollWidget } from './components/ManDaysPayrollWidget';
 import { FitToWorkWidget } from './components/FittoWorkWidget';
+import { CertificationWidget } from './components/CertificationWidget';
 import { FinanceProjectWidget } from './components/FinanceProjectWidget';
+import { QuotationWidget } from './components/QuotationWidget';
+import { FeeCalculatorWidget } from './components/FeeCalculatorWidget';
 import { EmployeeDetailModal } from './components/EmployeeDetailModal';
 import { cn } from './lib/utils';
+import { api } from './lib/api';
 import { AppProvider, useAppContext } from './store';
+import { ToastProvider, useToast } from './context/ToastContext';
+import { SocketProvider, useSocket } from './context/SocketContext';
+import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
+import Login from './pages/login';
+import { ProfileSettingsModal, AuthUser } from './components/ProfileSettingsModal';
 
 const ROLES: Role[] = [
   'Super Admin', 
-  'C-Level / Direksi', 
+  'Admin', 
   'HR & Payroll Mgr', 
   'Project Manager', 
   'Manpower / Staff'
@@ -70,32 +81,161 @@ const RBAC_MENU_ITEMS = [
 ];
 
 const DEFAULT_MODULE_ACCESS: Record<Role, Record<string, boolean>> = {
+  // Super Admin: akses penuh, termasuk m10 (Konfigurator RBAC & Manajemen Pengguna)
   'Super Admin': {
-    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true, m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: true, m12: true, m13: true
+    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true,
+    m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: true, m12: true, m13: true
   },
-  'C-Level / Direksi': {
-    all: true, m1: true, m11: true, m14: true, m2: true, m3: true, m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: true, m12: true, m13: true
+  // Admin: boleh lihat & ubah SEMUA data operasional, TAPI m10 dimatikan -
+  // tidak bisa menyentuh RBAC maupun menyetujui/memverifikasi akun.
+  'Admin': {
+    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true,
+    m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: false, m12: true, m13: true
   },
+  // Peran di bawah ini BACA-SAJA. Modul mana yang boleh mereka lihat diatur
+  // sendiri oleh Super Admin lewat Konfigurator RBAC - nilai di bawah cuma
+  // titik awal yang wajar, bukan patokan mati.
   'HR & Payroll Mgr': {
-    all: true, m1: true, m11: true, m14: true, m2: true, m3: true, m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: true, m12: true, m13: true
+    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true,
+    m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: false, m12: true, m13: true
   },
   'Project Manager': {
-    all: true, m1: true, m11: true, m14: true, m2: true, m3: false, m4: true, m5: true, m6: false, m7: true, m8: true, m9: true, m10: true, m12: true, m13: true
+    all: true, m1: true, m16: false, m11: true, m14: true, m15: false, m2: true, m3: false,
+    m4: true, m5: false, m6: false, m7: false, m8: true, m9: true, m10: false, m12: true, m13: false
   },
   'Manpower / Staff': {
-    all: true, m1: true, m11: false, m14: true, m2: true, m3: false, m4: true, m5: false, m6: true, m7: false, m8: false, m9: false, m10: true, m12: true, m13: false
+    all: true, m1: true, m16: false, m11: false, m14: true, m15: false, m2: true, m3: false,
+    m4: true, m5: false, m6: true, m7: false, m8: false, m9: false, m10: false, m12: true, m13: false
   }
 };
 
-export default function App() {
-  const [role, setRole] = useState<Role>('Super Admin');
+function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAuthUser: (u: AuthUser) => void }) {
+  // Role AKTIF = role akun yang login. Super Admin boleh "Lihat sebagai" role
+  // lain buat nguji tampilan; role lain nggak punya pilihan itu sama sekali.
+  const roleAsli = (authUser?.role as Role) || 'Manpower / Staff';
+  const bolehGantiRole = roleAsli === 'Super Admin';
+  const [role, setRole] = useState<Role>(roleAsli);
+  const [showProfil, setShowProfil] = useState(false);
+
+  // Kalau data akun baru selesai dimuat / user ganti akun, samakan role aktif.
+  React.useEffect(() => { setRole(roleAsli); }, [roleAsli]);
   const [activeWorkspace, setActiveWorkspace] = useState<'overview' | 'operations' | 'finance' | 'governance' | 'export'>('overview');
   
   // Tab states inside workspaces
-  const [operationsTab, setOperationsTab] = useState<'database-karyawan' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work'>('database-karyawan');
-  const [financeTab, setFinanceTab] = useState<'base' | 'salary' | 'projection' | 'compliance' | 'invoice'>('base');
+  const [operationsTab, setOperationsTab] = useState<'database-karyawan' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work' | 'sertifikasi'>('database-karyawan');
+  const [financeTab, setFinanceTab] = useState<'base' | 'salary' | 'projection' | 'compliance' | 'invoice' | 'quotation'>('base');
   const [salarySubTab, setSalarySubTab] = useState<'bulanan' | 'harian' | 'mandays-payroll' | 'basis-data'>('bulanan');
-  const [governanceTab, setGovernanceTab] = useState<'chart' | 'rbac'>('chart');
+  const [governanceTab, setGovernanceTab] = useState<'chart' | 'rbac' | 'users'>('chart');
+
+  // ==========================================================================
+  // SINKRONISASI URL <-> STATE (React Router) - biar tiap modul punya URL
+  // sendiri (/dashboard, /manpower, /attendance, /project, /finance, /payroll,
+  // /fit-to-work, /reports, /settings), refresh tetap di modul yang sama,
+  // tombol Back/Forward browser jalan normal. Pendekatannya SENGAJA additive -
+  // state (activeWorkspace/operationsTab/financeTab) dan seluruh logic/handler
+  // yang udah ada TETAP dipertahankan persis sama, cuma disinkronkan dua arah
+  // sama URL lewat 2 useEffect di bawah, tanpa restrukturisasi render tree.
+  // ==========================================================================
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  type AppRoute = '/dashboard' | '/manpower' | '/attendance' | '/project' | '/fit-to-work' | '/finance' | '/payroll' | '/reports' | '/settings';
+
+  const getRouteFromState = (): AppRoute => {
+    if (activeWorkspace === 'overview') return '/dashboard';
+    if (activeWorkspace === 'operations') {
+      if (operationsTab === 'attendance') return '/attendance';
+      if (operationsTab === 'projects') return '/project';
+      if (operationsTab === 'fit-to-work') return '/fit-to-work';
+      return '/manpower'; // database-karyawan & paklaring dianggap bagian Manpower
+    }
+    if (activeWorkspace === 'finance') {
+      if (financeTab === 'salary') return '/payroll';
+      return '/finance';
+    }
+    if (activeWorkspace === 'export') return '/reports';
+    return '/settings'; // governance
+  };
+
+  const applyRouteToState = (pathname: string): boolean => {
+    switch (pathname) {
+      case '/dashboard':
+        setActiveWorkspace('overview');
+        return true;
+      case '/manpower':
+        setActiveWorkspace('operations');
+        setOperationsTab((prev) => (prev === 'attendance' || prev === 'projects' || prev === 'fit-to-work' ? 'database-karyawan' : prev));
+        return true;
+      case '/attendance':
+        setActiveWorkspace('operations');
+        setOperationsTab('attendance');
+        return true;
+      case '/project':
+        setActiveWorkspace('operations');
+        setOperationsTab('projects');
+        return true;
+      case '/fit-to-work':
+        setActiveWorkspace('operations');
+        setOperationsTab('fit-to-work');
+        return true;
+      case '/finance':
+        setActiveWorkspace('finance');
+        setFinanceTab((prev) => (prev === 'salary' ? 'base' : prev));
+        return true;
+      case '/payroll':
+        setActiveWorkspace('finance');
+        setFinanceTab('salary');
+        return true;
+      case '/reports':
+        setActiveWorkspace('export');
+        return true;
+      case '/settings':
+        setActiveWorkspace('governance');
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  // Penjaga anti-pingpong: pas URL yang ngubah state, efek "state -> URL"
+  // HARUS dilewati sekali - kalau nggak, dua efek ini bakal saling dorong terus
+  // (URL ubah state -> state ubah URL -> URL ubah state -> ...) yang bikin app
+  // keliatan nge-refresh/glitch sendiri terus-terusan dan render jadi berat.
+  const syncingFromUrlRef = React.useRef(false);
+
+  // URL -> state: jalan pas app pertama dibuka/di-refresh, DAN pas tombol
+  // Back/Forward browser dipencet (location.pathname berubah dari luar).
+  useEffect(() => {
+    if (location.pathname === '/') {
+      navigate('/dashboard', { replace: true });
+      return;
+    }
+    syncingFromUrlRef.current = true;
+    const applied = applyRouteToState(location.pathname);
+    if (!applied) {
+      // URL nggak dikenal -> balikin ke dashboard, jangan biarin blank page
+      navigate('/dashboard', { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
+  // state -> URL: jalan tiap kali pengguna pindah workspace/tab lewat sidebar
+  // atau navigasi internal manapun - URL langsung ke-update biar bisa
+  // di-bookmark/di-refresh/dipakai tombol Back nanti.
+  useEffect(() => {
+    // Perubahan state ini datangnya DARI URL (Back/Forward/refresh), jadi
+    // nggak perlu navigate lagi - cukup reset penjaganya.
+    if (syncingFromUrlRef.current) {
+      syncingFromUrlRef.current = false;
+      return;
+    }
+    const expectedRoute = getRouteFromState();
+    if (expectedRoute !== location.pathname) {
+      navigate(expectedRoute);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWorkspace, operationsTab, financeTab]);
+
 
   const [rbacSettings, setRbacSettings] = useState<Record<Role, Record<string, boolean>>>(DEFAULT_MODULE_ACCESS);
   const [projectActiveTab, setProjectActiveTab] = useState<'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice'>('rekrutmen');
@@ -116,41 +256,89 @@ export default function App() {
   const [navKey, setNavKey] = React.useState(0);
   const bumpNav = () => setNavKey((k) => k + 1);
 
-  // Unified simulation metrics or notification toast
-  const [toast, setToast] = useState<{ text: string; type: 'info' | 'success' | 'warning' } | null>(null);
-
+  // triggerToast dipertahankan (nama & tanda tangan sama) biar puluhan
+  // pemanggilan yang udah ada di file ini nggak perlu diubah - sekarang cuma
+  // nerusin ke sistem toast GLOBAL (bisa dipanggil dari komponen manapun).
+  const { showToast } = useToast();
   const triggerToast = (text: string, type: 'info' | 'success' | 'warning' = 'success') => {
-    setToast({ text, type });
-    setTimeout(() => setToast(null), 3000);
+    showToast(text, type);
   };
 
   const hasAccess = (moduleId: string) => {
     return rbacSettings[role]?.[moduleId] ?? false;
   };
 
+  // Ambil matriks RBAC tersimpan dari server pas app dibuka. Ini yang bikin
+  // perubahan Super Admin kerasa di SEMUA user, bukan cuma di browser dia.
+  React.useEffect(() => {
+    api.get('/api/rbac')
+      .then((data: { role: string; access: Record<string, boolean> }[]) => {
+        if (!data.length) return;
+        setRbacSettings((prev) => {
+          const next = JSON.parse(JSON.stringify(prev));
+          data.forEach((row) => {
+            if (next[row.role as Role]) next[row.role as Role] = row.access;
+          });
+          return next;
+        });
+      })
+      .catch(() => console.warn('Gagal ambil matriks RBAC dari server, pakai bawaan.'));
+  }, []);
+
+  // Dengerin perubahan RBAC dari admin lain secara realtime - begitu Super
+  // Admin ngubah hak akses, menu di layar user lain langsung nyesuaiin tanpa
+  // perlu refresh.
+  const { socket, connected: socketConnected } = useSocket();
+  React.useEffect(() => {
+    if (!socket) return;
+    const onRbacUpdated = (row: { role: string; access: Record<string, boolean> }) => {
+      setRbacSettings((prev) => {
+        if (!prev[row.role as Role]) return prev;
+        return { ...prev, [row.role as Role]: row.access };
+      });
+    };
+    const onRbacReset = () => setRbacSettings(JSON.parse(JSON.stringify(DEFAULT_MODULE_ACCESS)));
+    socket.on('rbac:updated', onRbacUpdated);
+    socket.on('rbac:deleted', onRbacReset);
+    return () => {
+      socket.off('rbac:updated', onRbacUpdated);
+      socket.off('rbac:deleted', onRbacReset);
+    };
+  }, [socket]);
+
   const handleToggleAccess = (r: Role, moduleId: string) => {
-    setRbacSettings(prev => ({
-      ...prev,
-      [r]: {
-        ...prev[r],
-        [moduleId]: !prev[r]?.[moduleId]
-      }
-    }));
-    triggerToast(`Akses modul diperbarui untuk ${r}`, 'info');
+    const accessBaru = { ...rbacSettings[r], [moduleId]: !rbacSettings[r]?.[moduleId] };
+    setRbacSettings(prev => ({ ...prev, [r]: accessBaru }));
+
+    // Simpan ke server supaya berlaku buat semua orang, bukan cuma di sini.
+    api.post('/api/rbac', { role: r, access: accessBaru }).catch((err) => {
+      console.error('Gagal simpan matriks RBAC ke server:', err);
+      triggerToast('Perubahan hak akses gagal disimpan ke server', 'warning');
+    });
+
+    triggerToast(`Akses modul diperbarui untuk ${getRoleLabel(r)}`, 'info');
   };
 
   const handleReset = () => {
     setRbacSettings(JSON.parse(JSON.stringify(DEFAULT_MODULE_ACCESS)));
+    api.delete('/api/rbac').catch((err) => {
+      console.error('Gagal reset matriks RBAC di server:', err);
+    });
     triggerToast('Konfigurasi matriks RBAC dikembalikan ke awal', 'success');
   };
+
+  // Label yang DITAMPILKAN ke user - beda dari nilai Role asli (yang tetap
+  // 'Super Admin' di internal/RBAC logic) supaya nggak perlu ubah puluhan
+  // pengecekan role === 'Super Admin' yang tersebar di banyak file.
+  const getRoleLabel = (r: Role): string => r;
 
   // Helper names and profiles for simulated roles
   const getSimulatedUser = (currentRole: Role) => {
     switch (currentRole) {
       case 'Super Admin':
-        return { name: 'Rayan Syah', avatar: 'RS', title: 'System Administrator & DevOps' };
-      case 'C-Level / Direksi':
-        return { name: 'Ir. Hermawan Sutisna', avatar: 'HS', title: 'Chief Executive Officer' };
+        return { name: 'Hendra', avatar: 'HE', title: 'System Administrator & DevOps' };
+      case 'Admin':
+        return { name: 'Ir. Hermawan Sutisna', avatar: 'HS', title: 'Administrator Operasional' };
       case 'HR & Payroll Mgr':
         return { name: 'Diana Putiri, M.Psi', avatar: 'DP', title: 'Head of Human Resources' };
       case 'Project Manager':
@@ -160,7 +348,27 @@ export default function App() {
     }
   };
 
-  const activeUser = getSimulatedUser(role);
+  // Identitas yang ditampilkan = akun yang BENERAN login (bukan hasil simulasi
+  // role). Dropdown "Lihat sebagai" cuma buat nyoba tampilan hak akses lain,
+  // nggak ganti siapa yang lagi masuk.
+  // Hak UBAH data: hanya Super Admin & Admin. Peran lain sepenuhnya baca-saja.
+  // CATATAN: ini murni untuk tampilan (menyembunyikan tombol). Keamanan
+  // sesungguhnya ada di backend - route menolak 403 walau tombolnya dipaksa.
+  const bolehUbahData = role === 'Super Admin' || role === 'Admin';
+  // Hak kelola RBAC & persetujuan akun: KHUSUS Super Admin.
+  const bolehKelolaSistem = role === 'Super Admin';
+
+  const simulasi = getSimulatedUser(role);
+  const inisial = (nama: string) =>
+    nama.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('') || 'U';
+
+  const activeUser = authUser
+    ? {
+        name: authUser.name || authUser.email,
+        avatar: inisial(authUser.name || authUser.email),
+        title: simulasi.title,
+      }
+    : simulasi;
 
   // Auto adjusting workspace when changing role if active subtab is locked
   useEffect(() => {
@@ -194,7 +402,7 @@ export default function App() {
       </div>
       <h3 className="text-lg font-bold text-slate-800 tracking-tight">Akses Terbatas: {moduleName}</h3>
       <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-        Sistem Keamanan Kepegawaian (RBAC) mendeteksi bahwa akun Anda saat ini (<span className="font-semibold text-slate-800">{role}</span>) tidak memiliki otorisasi penuh untuk melihat data rahasia ini.
+        Sistem Keamanan Kepegawaian (RBAC) mendeteksi bahwa akun Anda saat ini (<span className="font-semibold text-slate-800">{getRoleLabel(role)}</span>) tidak memiliki otorisasi penuh untuk melihat data rahasia ini.
       </p>
       
       <div className="bg-slate-50 rounded-xl p-4 mt-6 text-left border border-slate-100">
@@ -204,58 +412,49 @@ export default function App() {
         </p>
       </div>
 
-      <div className="mt-8 pt-6 border-t border-slate-100 flex flex-col sm:flex-row justify-center items-center gap-3">
-        <p className="text-xs text-slate-400 font-medium">Uji simulasi dengan mengganti peran di kanan atas:</p>
-        <select 
-          value={role}
-          onChange={(e) => {
-            setRole(e.target.value as Role);
-            triggerToast(`Beralih ke peran: ${e.target.value}`, 'success');
-          }}
-          className="bg-blue-600 border-0 text-white text-xs font-bold rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-blue-300 focus:outline-none cursor-pointer hover:bg-blue-700 transition-all shadow-sm"
-        >
-          {ROLES.map(r => (
-            <option key={r} value={r} className="text-slate-800 bg-white">{r}</option>
-          ))}
-        </select>
-      </div>
+      {bolehGantiRole && (
+        <div className="mt-8 pt-6 border-t border-slate-100 flex flex-col sm:flex-row justify-center items-center gap-3">
+          <p className="text-xs text-slate-400 font-medium">Uji simulasi dengan mengganti peran di kanan atas:</p>
+          <select 
+            value={role}
+            onChange={(e) => {
+              setRole(e.target.value as Role);
+              triggerToast(`Beralih ke peran: ${getRoleLabel(e.target.value as Role)}`, 'success');
+            }}
+            className="bg-blue-600 border-0 text-white text-xs font-bold rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-blue-300 focus:outline-none cursor-pointer hover:bg-blue-700 transition-all shadow-sm"
+          >
+            {ROLES.map(r => (
+              <option key={r} value={r} className="text-slate-800 bg-white">{getRoleLabel(r)}</option>
+            ))}
+          </select>
+        </div>
+      )}
     </motion.div>
   );
 
   return (
     <AppProvider>
-      <div className="flex h-screen overflow-hidden bg-slate-50/60 font-sans antialiased text-slate-800">
+      <div
+        style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+        className="overflow-hidden bg-slate-50/60 font-sans antialiased text-slate-800"
+      >
         
-        {/* Toast Notification Container */}
-        <AnimatePresence>
-          {toast && (
-            <motion.div 
-              initial={{ opacity: 0, y: -50, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -20, scale: 0.9 }}
-              className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full shadow-xl border bg-slate-900 border-slate-800 text-white text-xs font-semibold"
-            >
-              {toast.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
-              {toast.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />}
-              {toast.type === 'info' && <Shield className="w-4 h-4 text-blue-400 shrink-0" />}
-              <span>{toast.text}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         {/* Brand New Modern Navigation Sidebar */}
-        <aside className="w-68 bg-slate-950 text-slate-400 flex flex-col border-r border-slate-800/20 shadow-2xl shrink-0 hidden md:flex relative z-20">
+        <aside className="absolute left-0 top-0 bottom-0 w-70 bg-slate-950 text-slate-400 flex-col border-r border-slate-800/20 shadow-2xl hidden md:flex z-20">
           
           {/* Logo Brand Header */}
-          <div className="p-6 border-b border-slate-900 flex items-center space-x-3 bg-slate-950/80">
-            <div className="w-9 h-9 bg-gradient-to-tr from-blue-600 to-indigo-500 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <ShieldCheck className="text-white w-5 h-5" />
-            </div>
+          <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-800/30">
+            <img
+              src="/logo.png"
+              alt="Ikagi Logo"
+              className="w-12 h-12 object-contain shrink-0 bg-white rounded-lg p-1"
+            />
+          
             <div>
               <h1 className="text-white font-black text-sm tracking-tight leading-none flex items-center">
-                MOPFD <span className="ml-1 text-[9px] font-bold bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded border border-blue-500/30">V5.0</span>
+                INSAN KARYA ENERGI
               </h1>
-              <p className="text-[10px] text-slate-500 font-medium tracking-wide mt-1 uppercase">Horizon Workspace</p>
+              <p className="text-[10px] text-slate-500 font-medium tracking-wide mt-2 uppercase">Ikagi Workspace</p>
             </div>
           </div>
 
@@ -296,83 +495,108 @@ export default function App() {
               })}
             </div>
 
-            {/* Quick Helper Reference */}
+            {/* Quick Helper Reference - cuma relevan buat Super Admin yang
+                bisa ganti-ganti peran */}
+            {bolehGantiRole && (
             <div className="bg-slate-900/45 rounded-2xl p-4 border border-slate-900 text-left">
               <div className="flex items-center space-x-2 text-slate-300 text-xs font-bold mb-1.5">
-                <HelpCircle className="w-3.5 h-3.5 text-blue-400" />
-                <span>Simulasi Alur</span>
               </div>
-              <p className="text-[10px] text-slate-500 leading-relaxed">
-                Ubah peran Anda kapan saja di bar atas untuk meneliti perubahan skenario data finansial & pembatasan operasional.
-              </p>
             </div>
+            )}
           </div>
 
           {/* User Account Context Card */}
           <div className="p-4 border-t border-slate-900 bg-slate-950/90 flex flex-col gap-2">
-            <div className="bg-slate-900/60 rounded-xl p-3 border border-slate-800/40 flex items-center space-x-3">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-slate-800 to-slate-700 border border-slate-600/30 flex items-center justify-center text-xs font-bold text-slate-200 font-mono shadow-sm shrink-0">
+            <button
+              onClick={() => setShowProfil(true)}
+              className="w-full bg-slate-900/60 hover:bg-slate-900 rounded-xl p-3 border border-slate-800/40 hover:border-slate-700 flex items-center space-x-3 transition-colors text-left group"
+              title="Buka pengaturan akun"
+            >
+              <div className="w-9 h-9 rounded-xl bg-linear-to-tr from-slate-800 to-slate-700 border border-slate-600/30 flex items-center justify-center text-xs font-bold text-slate-200 font-mono shadow-sm shrink-0">
                 {activeUser.avatar}
               </div>
-              <div className="overflow-hidden">
+              <div className="overflow-hidden flex-1">
                 <p className="text-xs text-white font-bold truncate leading-snug">{activeUser.name}</p>
-                <p className="text-[10px] text-slate-500 font-medium truncate leading-none mt-1">{role}</p>
+                <p className="text-[10px] text-slate-500 font-medium truncate leading-none mt-1">{getRoleLabel(role)}</p>
               </div>
-            </div>
+              <Settings className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 shrink-0 transition-colors" />
+            </button>
             
+            {/* Penanda status realtime - hijau berkedip = tersambung ke server
+                dan siap nerima perubahan dari pengguna lain. Abu-abu = putus,
+                artinya perubahan orang lain baru kelihatan setelah refresh. */}
             <div className="flex items-center justify-between px-1 text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
-              <span className="flex items-center">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
-                Sesi Aman
+              <span className="flex items-center" title={socketConnected ? 'Realtime aktif - perubahan pengguna lain langsung masuk' : 'Realtime terputus - perlu refresh untuk melihat perubahan terbaru'}>
+                <span className={cn(
+                  "w-1.5 h-1.5 rounded-full mr-1.5",
+                  socketConnected ? "bg-emerald-500 animate-pulse" : "bg-slate-600"
+                )}></span>
+                {socketConnected ? 'Realtime Aktif' : 'Realtime Putus'}
               </span>
-              <span className="font-mono">IDR - LIVE</span>
             </div>
+
+            <button
+              onClick={() => {
+                if (!window.confirm('Keluar dari sistem?')) return;
+                window.localStorage.removeItem('token');
+                window.localStorage.removeItem('authUser');
+                window.sessionStorage.removeItem('token');
+                window.sessionStorage.removeItem('authUser');
+                window.location.reload();
+              }}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 mt-1 bg-slate-900/60 hover:bg-rose-950/60 border border-slate-800/40 hover:border-rose-900/50 text-slate-400 hover:text-rose-300 text-[11px] font-bold rounded-xl transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Keluar
+            </button>
           </div>
         </aside>
 
         {/* Main Work Content Area */}
-        <div className="flex-1 flex flex-col h-full overflow-hidden">
+        <div className="absolute top-0 bottom-0 right-0 left-0 md:left-70 flex flex-col min-h-0 overflow-hidden">
           
           {/* Universal Header */}
-          <header className="h-16 bg-white border-b border-slate-200/80 flex items-center justify-between px-6 shrink-0 z-10 shadow-sm shadow-slate-100/50">
+          <header className="h-16 bg-white border-b border-slate-200/80 flex items-center justify-between px-4 sm:px-6 gap-3 shrink-0 z-10 shadow-sm shadow-slate-100/50">
             <div className="flex items-center space-x-3">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  MOPFD HORIZON
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider hidden lg:inline">
+                  IKAGI WORKSPACE
                 </span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                <ChevronRight className="w-3.5 h-3.5 text-slate-300 hidden lg:inline" />
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider truncate">
                   {WORKSPACES.find(w => w.id === activeWorkspace)?.name}
                 </span>
               </div>
             </div>
 
             {/* Simulated Live Time & Active Switchers */}
-            <div className="flex items-center space-x-4">
-              <div className="hidden lg:flex flex-col items-end mr-2">
-                <span className="text-[10px] font-bold text-slate-400 tracking-wider">STATUS AKSES</span>
-                <span className="text-[10px] font-mono font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded mt-0.5">
-                  RBAC PROTECTED
-                </span>
-              </div>
-
-              {/* Persona Switcher Selector */}
-              <div className="flex items-center gap-2 bg-slate-100/80 hover:bg-slate-100 p-1.5 rounded-xl border border-slate-200/60 transition-all">
-                <User className="w-3.5 h-3.5 text-slate-500 ml-1.5" />
-                <span className="text-xs font-semibold text-slate-500 hidden md:inline">LIHAT SEBAGAI:</span>
-                <select 
-                  value={role}
-                  onChange={(e) => {
-                    setRole(e.target.value as Role);
-                    triggerToast(`Beralih simulasi ke: ${e.target.value}`, 'success');
-                  }}
-                  className="bg-white border border-slate-200 text-slate-800 text-xs font-bold rounded-lg p-1 px-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer shadow-xs"
-                >
-                  {ROLES.map(r => (
-                    <option key={r} value={r}>{r}</option>
-                  ))}
-                </select>
-              </div>
+            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+              
+              {/* Pengalih peran - HANYA buat Super Admin (buat nguji tampilan role
+                  lain). Role lain cuma lihat label peran mereka sendiri. */}
+              {bolehGantiRole ? (
+                <div className="flex items-center gap-2 bg-slate-100/80 hover:bg-slate-100 p-1.5 rounded-xl border border-slate-200/60 transition-all">
+                  <User className="w-3.5 h-3.5 text-slate-500 ml-1.5" />
+                  <span className="text-xs font-semibold text-slate-500 hidden md:inline">LIHAT SEBAGAI:</span>
+                  <select 
+                    value={role}
+                    onChange={(e) => {
+                      setRole(e.target.value as Role);
+                      triggerToast(`Beralih simulasi ke: ${getRoleLabel(e.target.value as Role)}`, 'success');
+                    }}
+                    className="bg-white border border-slate-200 text-slate-800 text-xs font-bold rounded-lg p-1 px-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer shadow-xs"
+                  >
+                    {ROLES.map(r => (
+                      <option key={r} value={r}>{getRoleLabel(r)}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 bg-slate-100/80 p-1.5 px-3 rounded-xl border border-slate-200/60">
+                  <User className="w-3.5 h-3.5 text-slate-500" />
+                  <span className="text-xs font-semibold text-slate-500 hidden md:inline">PERAN:</span>
+                  <span className="text-xs font-bold text-slate-800">{getRoleLabel(role)}</span>
+                </div>
+              )}
             </div>
           </header>
 
@@ -397,7 +621,7 @@ export default function App() {
           </div>
 
           {/* Content Scroll Viewport */}
-          <main ref={mainScrollRef} className="flex-1 overflow-y-auto p-6 md:p-8 space-y-8 bg-slate-50/50">
+          <main ref={mainScrollRef} className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 md:p-8 space-y-6 md:space-y-8 bg-slate-50/50">
             
             {/* Perspective View Content Switcher */}
             <AnimatePresence mode="wait">
@@ -415,7 +639,7 @@ export default function App() {
                   <div className="space-y-8">
                     
                     {/* CUSTOM ROLE-TAILORED GREETING BANNERS (Anti-AI Slop, Human-Centric Layout) */}
-                    <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-6 md:p-8 shadow-xl relative overflow-hidden border border-slate-800">
+                    <div className="bg-linear-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-6 md:p-8 shadow-xl relative overflow-hidden border border-slate-800">
                       <div className="absolute top-0 right-0 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl -mr-20 -mt-20"></div>
                       <div className="absolute bottom-0 right-1/3 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl"></div>
                       
@@ -423,7 +647,7 @@ export default function App() {
                         <div>
                           <div className="flex items-center gap-2 mb-2">
                             <span className="text-[10px] bg-blue-500/25 text-blue-300 font-bold uppercase tracking-widest px-2.5 py-1 rounded-full border border-blue-500/20">
-                              Otoritas: {role}
+                              Otoritas: {getRoleLabel(role)}
                             </span>
                             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                           </div>
@@ -431,17 +655,8 @@ export default function App() {
                             Selamat Datang Kembali, {activeUser.name}!
                           </h2>
                           <p className="text-xs text-slate-300 mt-1.5 max-w-xl font-normal leading-relaxed">
-                            {activeUser.title} • Dashboard ini secara dinamis mengkoneksikan modul operasional proyek dengan kepatuhan anggaran dalam satu kesatuan workspace terpadu.
+                            {activeUser.title} Sistem manajemen terpadu PT. Insan Karya Energi.
                           </p>
-                        </div>
-                        
-                        <div className="bg-white/10 backdrop-blur-md rounded-xl p-4 border border-white/10 shrink-0 text-left min-w-[180px]">
-                          <span className="text-[9px] font-bold text-slate-300 uppercase tracking-widest block">Lokasi Site Saat Ini</span>
-                          <span className="text-sm font-bold text-white tracking-tight mt-1 block">Indonesia (Konsolidasi)</span>
-                          <span className="text-[10px] text-emerald-400 font-mono mt-1.5 flex items-center">
-                            <ClipboardCheck className="w-3.5 h-3.5 mr-1" />
-                            Data Terverifikasi
-                          </span>
                         </div>
                       </div>
                     </div>
@@ -567,10 +782,10 @@ export default function App() {
                       />
 
                         {/* Combined Operations vs Finance High-Impact Dashboard Card */}
-                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div className="grid grid-cols-1 gap-6">
                           
                           {/* Financial Budgets (Restricted) */}
-                          <div className="col-span-1 lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-6">
+                          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-6">
                             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                               <div>
                                 <h3 className="text-sm font-bold text-slate-800">Proyeksi Anggaran & Realisasi Payroll</h3>
@@ -590,9 +805,6 @@ export default function App() {
                             {hasAccess('m3') ? (
                               <div className="space-y-6">
                                 <SalaryWidget role={role} />
-                                <p className="text-[11px] text-slate-400 leading-relaxed italic mt-2">
-                                  *Grafik di atas membandingkan alokasi anggaran (budget) HRD yang disetujui Direksi dengan realisasi gaji pokok + jam lembur yang dibayarkan ke manpower di lapangan.
-                                </p>
                               </div>
                             ) : (
                               <div className="py-8 text-center bg-slate-50 rounded-xl border border-slate-100">
@@ -605,66 +817,14 @@ export default function App() {
                             )}
                           </div>
 
-                          {/* Quick Action Hub & Important System Tasks */}
-                          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 flex flex-col justify-between">
-                            <div>
-                              <div className="border-b border-slate-100 pb-4 mb-4">
-                                <h3 className="text-sm font-bold text-slate-800">Pusat Navigasi Pintar</h3>
-                                <p className="text-[10px] text-slate-400 font-mono mt-0.5">ALUR KERJA DIREKOMENDASIKAN</p>
-                              </div>
-
-                              <div className="space-y-3">
-                                <button 
-                                  onClick={() => { bumpNav(); setActiveWorkspace('finance'); setFinanceTab('salary'); setSalarySubTab('basis-data'); }}
-                                  className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
-                                >
-                                  <div>
-                                    <span className="text-xs font-bold text-slate-800 block">Kelola Basis Data Manpower</span>
-                                    <span className="text-[10px] text-slate-400 block mt-0.5">Tambah tenaga kerja baru ke database</span>
-                                  </div>
-                                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
-                                </button>
-
-                                <button 
-                                  onClick={() => { bumpNav(); setActiveWorkspace('operations'); setOperationsTab('projects'); setProjectActiveTab('rekrutmen'); }}
-                                  className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
-                                >
-                                  <div>
-                                    <span className="text-xs font-bold text-slate-800 block">Proses Sourcing Rekrutmen</span>
-                                    <span className="text-[10px] text-slate-400 block mt-0.5">Cek target pemenuhan karyawan baru</span>
-                                  </div>
-                                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
-                                </button>
-
-                                <button 
-                                  onClick={() => { bumpNav(); setActiveWorkspace('governance'); setGovernanceTab('rbac'); }}
-                                  className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-all text-left border border-slate-100 group"
-                                >
-                                  <div>
-                                    <span className="text-xs font-bold text-slate-800 block">Modifikasi Matriks RBAC</span>
-                                    <span className="text-[10px] text-slate-400 block mt-0.5">Atur hak akses menu untuk setiap role</span>
-                                  </div>
-                                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="border-t border-slate-100 pt-4 mt-6">
-                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">Verifikasi Audit K3</span>
-                              <div className="flex items-center gap-2 mt-1.5">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                                <span className="text-xs font-bold text-slate-700">BPJS & Asuransi Site Aktif</span>
-                              </div>
-                            </div>
-                          </div>
                         </div>
 
                         {/* Attendance snapshot widget */}
                         <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm">
                           <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-6">
                             <div>
-                              <h3 className="text-sm font-bold text-slate-800">Status Kehadiran & Absensi Hari Ini</h3>
-                              <p className="text-[10px] text-slate-400 font-mono mt-0.5">DIREKAP SECARA KONSOLIDASI</p>
+                              <h3 className="text-sm font-bold text-slate-800">Status Mandays</h3>
+                              <p className="text-[10px] text-slate-400 font-mono mt-0.5">DIREKAP SECARA KONSOLIDASI DARI ABSENSI HARIAN</p>
                             </div>
                             <button
                               onClick={() => { bumpNav(); setActiveWorkspace('operations'); setOperationsTab('attendance'); }}
@@ -673,7 +833,7 @@ export default function App() {
                               Lihat Log Detail
                             </button>
                           </div>
-                          <AttendanceWidget role={role} />
+                          <MandaysStatusWidget role={role} />
                         </div>
                       </div>
                     )}
@@ -695,7 +855,7 @@ export default function App() {
                             operationsTab === 'projects' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🚀 Project
+                           Project
                         </button>
                       )}
 
@@ -707,7 +867,7 @@ export default function App() {
                             operationsTab === 'database-karyawan' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🧑 Database Karyawan
+                          Database Karyawan
                         </button>
                       )}
           
@@ -719,7 +879,7 @@ export default function App() {
                             operationsTab === 'attendance' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          📅 Log Kegiatan & Absensi Harian
+                          Log Kegiatan & Absensi Harian
                         </button>
                       )}
 
@@ -731,7 +891,7 @@ export default function App() {
                             operationsTab === 'paklaring' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          📄 Paklaring
+                          Paklaring
                         </button>
                       )}
 
@@ -743,7 +903,19 @@ export default function App() {
                             operationsTab === 'fit-to-work' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🩺 Fit to Work
+                           Fit to Work
+                        </button>
+                      )}
+
+                      {hasAccess('m1') && (
+                        <button
+                          onClick={() => { bumpNav(); setOperationsTab('sertifikasi'); }}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            operationsTab === 'sertifikasi' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                           Sertifikasi
                         </button>
                       )}
 
@@ -807,6 +979,16 @@ export default function App() {
                         )}
                       </div>
                     )}
+
+                    {operationsTab === 'sertifikasi' && (
+                      <div>
+                        {hasAccess('m1') ? (
+                          <CertificationWidget role={role} />
+                        ) : (
+                          renderRbacShield('Sertifikasi', 'Anda tidak memiliki hak akses untuk modul Sertifikasi.')
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -824,7 +1006,7 @@ export default function App() {
                             financeTab === 'base' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          💼 Finance Project
+                          Finance Project
                         </button>
                       )}
 
@@ -836,7 +1018,7 @@ export default function App() {
                             financeTab === 'salary' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          💵 Gaji & Payroll Budgets
+                          Gaji & Payroll Budgets
                         </button>
                       )}
 
@@ -848,7 +1030,7 @@ export default function App() {
                             financeTab === 'projection' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          📈 Proyeksi & Management Fee 5%
+                          Proyeksi & Management Fee 5%
                         </button>
                       )}
 
@@ -860,7 +1042,7 @@ export default function App() {
                             financeTab === 'compliance' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🛡️ Kepatuhan & Asuransi (BPJS)
+                          Kepatuhan & Asuransi (BPJS)
                         </button>
                       )}
 
@@ -872,7 +1054,19 @@ export default function App() {
                             financeTab === 'invoice' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🧾 Pelacakan Invoice Klien
+                          Pelacakan Invoice Klien
+                        </button>
+                      )}
+
+                      {hasAccess('m7') && (
+                        <button
+                          onClick={() => { bumpNav(); setFinanceTab('quotation'); }}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            financeTab === 'quotation' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                           Quotation
                         </button>
                       )}
                     </div>
@@ -918,7 +1112,7 @@ export default function App() {
                                   salarySubTab === 'mandays-payroll' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                                 )}
                               >
-                                📊 Rekap Mandays & Payroll
+                                Rekap Mandays & Payroll
                               </button>
                               <button
                                 onClick={() => { bumpNav(); setSalarySubTab('basis-data'); }}
@@ -927,16 +1121,12 @@ export default function App() {
                                   salarySubTab === 'basis-data' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                                 )}
                               >
-                                💵 Basis Data Payroll
+                                Basis Data Payroll
                               </button>
                             </div>
 
                             {salarySubTab === 'bulanan' ? (
                               <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm">
-                                <h3 className="text-base font-bold text-slate-800 tracking-tight mb-2">Manajemen Budget & Penggajian (Payroll)</h3>
-                                <p className="text-xs text-slate-500 mb-6">
-                                  Halaman ini menampilkan grafik perbandingan pengeluaran upah aktual (termasuk overtime yang terekap otomatis dari absensi harian) vs budget operasional awal yang dialokasikan oleh Direksi.
-                                </p>
                                 <SalaryWidget role={role} />
                               </div>
                             ) : salarySubTab === 'harian' ? (
@@ -982,6 +1172,16 @@ export default function App() {
                         )}
                       </div>
                     )}
+
+                    {financeTab === 'quotation' && (
+                      <div>
+                        {hasAccess('m7') ? (
+                          <QuotationWidget role={role} />
+                        ) : (
+                          renderRbacShield('Quotation', 'Pembuatan surat penawaran harga (quotation) hanya dapat diakses oleh level HR/Finance Mgr dan C-Level.')
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -999,11 +1199,11 @@ export default function App() {
                             governanceTab === 'chart' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🌳 Struktur Bagan & Jabatan
+                           Struktur Bagan & Jabatan
                         </button>
                       )}
 
-                      {hasAccess('m10') && (
+                      {bolehKelolaSistem && hasAccess('m10') && (
                         <button
                           onClick={() => { bumpNav(); setGovernanceTab('rbac'); }}
                           className={cn(
@@ -1011,7 +1211,19 @@ export default function App() {
                             governanceTab === 'rbac' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
                           )}
                         >
-                          🔑 Konfigurator Matriks RBAC
+                           Konfigurator Matriks RBAC
+                        </button>
+                      )}
+
+                      {bolehKelolaSistem && hasAccess('m10') && (
+                        <button
+                          onClick={() => { bumpNav(); setGovernanceTab('users'); }}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            governanceTab === 'users' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                           Manajemen Pengguna
                         </button>
                       )}
                     </div>
@@ -1029,7 +1241,7 @@ export default function App() {
 
                     {governanceTab === 'rbac' && (
                       <div>
-                        {hasAccess('m10') ? (
+                        {bolehKelolaSistem && hasAccess('m10') ? (
                           <RbacWidget 
                             currentRole={role}
                             menuItems={RBAC_MENU_ITEMS}
@@ -1038,7 +1250,17 @@ export default function App() {
                             onReset={handleReset}
                           />
                         ) : (
-                          renderRbacShield('Konfigurator Matriks RBAC', 'Konfigurator Matriks Otoritas Keamanan (RBAC Configurator) dilindungi secara ketat. Hanya Super Admin dan CEO yang diizinkan memodifikasi matriks hak akses sistem ini.')
+                          renderRbacShield('Konfigurator Matriks RBAC', 'Konfigurator Matriks Otoritas Keamanan (RBAC) dilindungi secara ketat. HANYA Super Admin yang dapat mengubah matriks hak akses. Admin sekalipun tidak memiliki wewenang di sini.')
+                        )}
+                      </div>
+                    )}
+
+                    {governanceTab === 'users' && (
+                      <div>
+                        {bolehKelolaSistem && hasAccess('m10') ? (
+                          <UserManagementWidget role={role} />
+                        ) : (
+                          renderRbacShield('Manajemen Pengguna', 'Persetujuan akun baru, verifikasi email, dan pengaturan role pengguna HANYA dapat dilakukan oleh Super Admin.')
                         )}
                       </div>
                     )}
@@ -1062,9 +1284,84 @@ export default function App() {
         </div>
       </div>
 
+      {/* Pengaturan Akun - dibuka dari kartu user di sidebar */}
+      {showProfil && authUser && (
+        <ProfileSettingsModal
+          user={authUser}
+          onClose={() => setShowProfil(false)}
+          onUpdated={setAuthUser}
+        />
+      )}
+
       {/* Modal Detail Karyawan - global, bisa dipicu dari widget manapun lewat
           setEmployeeDetailTarget(nama/id) di context */}
       <EmployeeDetailModal />
     </AppProvider>
   );
+}
+
+// Toast & Socket dibungkus DI LUAR AppInner (dan di luar AppProvider) supaya
+// store.tsx (AppProvider) bisa pakai useSocket()/useToast() juga buat
+// sinkronisasi realtime + notifikasi, bukan cuma AppInner doang.
+// Gerbang autentikasi - dipasang di LUAR AppInner supaya seluruh dashboard
+// (termasuk semua provider & fetch data) baru dibikin SETELAH user beneran
+// login. Token dicek ke backend dulu (bukan cuma "ada tokennya" doang), biar
+// token kedaluwarsa/akun dinonaktifkan otomatis dilempar balik ke login.
+function AuthGate() {
+  const [status, setStatus] = React.useState<'checking' | 'in' | 'out'>('checking');
+  // Data akun yang lagi login - dipakai buat nampilin nama & avatar di
+  // sidebar/banner, dan jadi sumber data di modal Pengaturan Akun.
+  const [authUser, setAuthUser] = React.useState<AuthUser | null>(null);
+
+  const readToken = () => window.localStorage.getItem('token') || window.sessionStorage.getItem('token');
+
+  React.useEffect(() => {
+    const token = readToken();
+    if (!token) {
+      setStatus('out');
+      return;
+    }
+    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data?.user) setAuthUser(data.user);
+          setStatus('in');
+        } else {
+          // Token nggak valid lagi - bersihin biar nggak nyangkut
+          window.localStorage.removeItem('token');
+          window.localStorage.removeItem('authUser');
+          window.sessionStorage.removeItem('token');
+          window.sessionStorage.removeItem('authUser');
+          setStatus('out');
+        }
+      })
+      .catch(() => setStatus('out'));
+  }, []);
+
+  if (status === 'checking') {
+    return (
+      <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }} className="flex items-center justify-center bg-slate-50 text-xs font-semibold text-slate-400">
+        Memeriksa sesi...
+      </div>
+    );
+  }
+
+  if (status === 'out') {
+    return <Login onLogin={(u) => { setAuthUser(u); setStatus('in'); }} />;
+  }
+
+  return (
+    <BrowserRouter>
+      <ToastProvider>
+        <SocketProvider>
+          <AppInner authUser={authUser} setAuthUser={setAuthUser} />
+        </SocketProvider>
+      </ToastProvider>
+    </BrowserRouter>
+  );
+}
+
+export default function App() {
+  return <AuthGate />;
 }

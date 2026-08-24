@@ -5,6 +5,7 @@ import {
   XCircle, Settings, UserPlus, UserCheck, History, Clock
 } from 'lucide-react';
 import { Card, CardTitle } from './Card';
+import { CurrencyInput } from './CurrencyInput';
 import { Role, Manpower, Employee, SalaryHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry } from '../types';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
@@ -15,27 +16,18 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   // manpowerList = data payroll/finansial yang berelasi 1:1 ke employees via id
   // salaryHistory = riwayat gaji per-manpower dengan effective date (terpisah dari
   // manpowerList supaya histori tidak pernah tertimpa/terhapus saat gaji berubah)
-  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory, availableRoles, availableProjects } = useAppContext();
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory, availableRoles, availableProjects, setEmployeeDetailTarget } = useAppContext();
 
-  useEffect(() => {
-    loadManpower();
-  }, []);
-
-  async function loadManpower() {
-    try {
-      const res = await fetch("http://localhost:3000/api/manpower", {
-        headers: {
-          "x-user-role": "HR & Payroll Mgr",
-        },
-      });
-
-      const data = await res.json();
-
-      setManpowerList(data);
-    } catch (err) {
-      console.error(err);
-    }
-  }
+  // CATATAN: pemuatan data manpower DIHAPUS dari sini.
+  //
+  // Kode lama memanggil http://localhost:3000/api/manpower langsung dengan
+  // header "x-user-role": "HR & Payroll Mgr" yang di-hardcode. Dua masalah:
+  //   1. URL localhost -> putus begitu aplikasi diakses dari perangkat/host lain
+  //   2. Role dikirim dari sisi client -> bukan pengaman, dan sekarang memang
+  //      sudah tidak dipakai lagi oleh backend
+  //
+  // Data manpower sudah tersedia lewat AppContext (store.tsx), yang mengambil
+  // data dengan token login yang benar dan tersinkron realtime.
 
   // Search and Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -50,12 +42,14 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     overtimeRate: number;
     allowance: number;
     standbyRate: number;
+    dailyRate: number;
     role: string;
     project: string;
   }>({
     overtimeRate: 0,
     allowance: 0,
     standbyRate: 0,
+    dailyRate: 0,
     role: "",
     project: ""
   });
@@ -73,7 +67,15 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     d.setDate(d.getDate() + n);
     return d.toISOString().slice(0, 10);
   };
-  const toTodayStr = () => new Date().toISOString().slice(0, 10);
+  // PENTING: pakai getFullYear/getMonth/getDate (waktu LOKAL), BUKAN
+  // toISOString() (yang konversi ke UTC dulu) - soalnya toISOString() bisa
+  // ngasih tanggal "kemarin" kalau dipanggil malem hari WIB (UTC+7), gara-gara
+  // beda zona waktu. Ini yang bikin penugasan kadang "salah tanggal mulai"
+  // dan kelihatan kayak ilang pas Absensi/Tim & Penugasan dicek ulang.
+  const toTodayStr = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
 
   const getActiveSalaryEntry = (manpowerId: string): SalaryHistoryEntry | null =>
     salaryHistory.find((s) => s.manpowerId === manpowerId && s.isActive) || null;
@@ -144,16 +146,9 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
 
       // Sync ke backend: tutup entry lama yang masih aktif (kalau ada), lalu bikin entry baru.
       if (activeEntry) {
-        fetch(`/api/salary-history/${activeEntry.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ isActive: false, effectiveTo: addDaysStr(ubahGajiForm.effectiveFrom, -1) }),
-        }).catch(() => console.warn('Gagal update Riwayat Gaji lama ke backend.'));
+        api.put(`/api/salary-history/${activeEntry.id}`, { isActive: false, effectiveTo: addDaysStr(ubahGajiForm.effectiveFrom, -1) }).catch(() => console.warn('Gagal update Riwayat Gaji lama ke backend.'));
       }
-      fetch('/api/salary-history', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      api.post('/api/salary-history', {
           entryId: newEntry.id,
           employeeId: newEntry.manpowerId,
           amount: newEntry.amount,
@@ -163,8 +158,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
           reason: newEntry.reason || null,
           changedBy: newEntry.changedBy,
           changedAt: newEntry.changedAt,
-        }),
-      }).catch(() => console.warn('Gagal simpan Riwayat Gaji baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.'));
+        }).catch(() => console.warn('Gagal simpan Riwayat Gaji baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.'));
 
       return [newEntry, ...next];
     });
@@ -190,10 +184,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   const [showAssignForm, setShowAssignForm] = useState(false);
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
-  const [assignBasicSalary, setAssignBasicSalary] = useState("4500000");
-  const [assignOvertimeRate, setAssignOvertimeRate] = useState("30000");
-  const [assignAllowance, setAssignAllowance] = useState("500000");
-  const [assignStandbyRate, setAssignStandbyRate] = useState("75000");
+  // Rate (Gaji Harian/Standby/Overtime/Allowance/Gaji Pokok) TIDAK diinput manual
+  // lagi di sini - diambil langsung dari master Employee (Database Karyawan).
   const [assignRole, setAssignRole] = useState("");
   const [assignProject, setAssignProject] = useState("");
 
@@ -222,10 +214,6 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   const resetAssignForm = () => {
     setEmployeeSearchQuery("");
     setSelectedEmployeeId(null);
-    setAssignBasicSalary("4500000");
-    setAssignOvertimeRate("30000");
-    setAssignAllowance("500000");
-    setAssignStandbyRate("75000");
     setAssignRole(availableRoles[0] || "");
     setAssignProject(availableProjects[0] || "");
   };
@@ -290,6 +278,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       overtimeRate: m.overtimeRate || 0,
       allowance: m.allowance || 0,
       standbyRate: m.standbyRate || 0,
+      dailyRate: m.dailyRate || 0,
       role: emp?.role ?? m.role,
       project: emp?.project ?? m.project
     });
@@ -311,13 +300,13 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   };
 
   // Begitu karyawan baru di-assign ke proyek, langsung masukin dia ke Absensi hari ini
-  // (status Hadir) - supaya admin nggak perlu klik "Tambah Karyawan" lagi di Absensi.
+  // (default Tidak Hadir, tinggal diubah manual di Absensi kalau orangnya beneran masuk hari itu).
   const addToTodayAttendance = (manpower: Manpower) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toTodayStr();
     const record: Manpower = {
       ...manpower,
-      status: 'Hadir',
-      shift: manpower.employeeType === 'Harian' ? 'Pagi' : undefined,
+      status: 'Tidak Hadir',
+      shift: undefined,
       overtimeHours: 0,
     };
     setAttendanceHistory((prev) => {
@@ -330,29 +319,61 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       }
       return [...prev, { date: today, records: [record] }].sort((a, b) => b.date.localeCompare(a.date));
     });
+
+    // Sebelumnya cuma nyimpen di state lokal doang, sekarang dikirim ke backend juga.
+    api.post('/api/attendance', {
+        date: today,
+        employeeId: record.id,
+        name: record.name,
+        role: record.role,
+        project: record.project,
+        employeeType: record.employeeType || null,
+        status: record.status,
+        shift: record.shift || null,
+        overtimeHours: record.overtimeHours || 0,
+        dailyRate: record.dailyRate ?? null,
+        standbyRate: record.standbyRate ?? null,
+        overtimeRate: record.overtimeRate ?? null,
+      }).catch(() => console.warn('Gagal simpan absensi awal ke backend.'));
   };
 
   const handleSaveEdit = (id: string) => {
     const current = manpowerList.find((m) => m.id === id);
+    const linkedEmployee = employees.find((e) => e.id === id);
     const projectChanged = current && current.project !== editForm.project;
     const roleChanged = current && current.role !== editForm.role;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toTodayStr();
 
-    // Update record payroll (rate lembur, tunjangan, rate standby, role, project) - GAJI
-    // POKOK tidak lagi diedit di sini, harus lewat "Ubah Gaji" (Riwayat Gaji) supaya histori tercatat.
+    // Cuma Role & Project yang bisa diedit di sini sekarang - rate (Gaji
+    // Harian/Standby/Overtime/Allowance/Gaji Pokok) SUDAH TIDAK BISA diedit
+    // dari sini lagi, harus lewat Database Karyawan. Tiap kali disimpan,
+    // rate-nya di-refresh ulang dari master Employee biar selalu sinkron.
     setManpowerList(prev => prev.map(m => {
       if (m.id === id) {
         return {
           ...m,
-          overtimeRate: editForm.overtimeRate,
-          allowance: editForm.allowance,
-          standbyRate: editForm.standbyRate,
+          overtimeRate: linkedEmployee?.overtimeRate ?? m.overtimeRate,
+          allowance: linkedEmployee?.allowance ?? m.allowance,
+          standbyRate: linkedEmployee?.standbyRate ?? m.standbyRate,
+          dailyRate: linkedEmployee?.dailyRate ?? m.dailyRate,
           role: editForm.role,
           project: editForm.project
         };
       }
       return m;
     }));
+
+    api.put(`/api/manpower/${id}`, {
+      overtimeRate: linkedEmployee?.overtimeRate ?? current?.overtimeRate ?? 0,
+      allowance: linkedEmployee?.allowance ?? current?.allowance ?? 0,
+      standbyRate: linkedEmployee?.standbyRate ?? current?.standbyRate ?? 0,
+      dailyRate: linkedEmployee?.dailyRate ?? current?.dailyRate ?? 0,
+      role: editForm.role,
+      project: editForm.project,
+    }).catch((err) => {
+      console.error('Gagal update manpower ke backend:', err);
+      alert(`Gagal menyimpan perubahan ke database: ${err.message}\n\nCoba ulangi lagi.`);
+    });
 
     // Role & Project adalah data employment -> sinkronkan balik ke master
     // Database Karyawan (employees) juga, supaya kedua tabel tetap konsisten.
@@ -383,24 +404,21 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
         };
 
         if (oldActivePlacement) {
-          fetch(`/api/project-placements/${oldActivePlacement.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ isActive: false, dateEnd: lastWorkDate }),
-          }).catch(() => console.warn('Gagal update Riwayat Penempatan lama ke backend.'));
+          api.put(`/api/project-placements/${oldActivePlacement.id}`, { isActive: false, dateEnd: lastWorkDate }).catch((err) => {
+            console.error('Gagal update Riwayat Penempatan lama ke backend:', err);
+          });
         }
-        fetch('/api/project-placements', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            entryId: newEntry.id,
-            employeeId: newEntry.manpowerId,
-            project: newEntry.project,
-            dateStart: newEntry.dateStart,
-            dateEnd: newEntry.dateEnd,
-            isActive: newEntry.isActive,
-          }),
-        }).catch(() => console.warn('Gagal simpan Riwayat Penempatan baru ke backend.'));
+        api.post('/api/project-placements', {
+          entryId: newEntry.id,
+          employeeId: newEntry.manpowerId,
+          project: newEntry.project,
+          dateStart: newEntry.dateStart,
+          dateEnd: newEntry.dateEnd,
+          isActive: newEntry.isActive,
+        }).catch((err) => {
+          console.error('Gagal simpan Riwayat Penempatan baru ke backend:', err);
+          alert(`Gagal menyimpan penempatan proyek baru ke database: ${err.message}\n\nCoba simpan ulang perubahan proyeknya.`);
+        });
 
         return [newEntry, ...closed];
       });
@@ -424,24 +442,21 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
         };
 
         if (oldActiveRole) {
-          fetch(`/api/role-history/${oldActiveRole.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ isActive: false, dateEnd: today }),
-          }).catch(() => console.warn('Gagal update Riwayat Jabatan lama ke backend.'));
+          api.put(`/api/role-history/${oldActiveRole.id}`, { isActive: false, dateEnd: today }).catch((err) => {
+            console.error('Gagal update Riwayat Jabatan lama ke backend:', err);
+          });
         }
-        fetch('/api/role-history', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            entryId: newEntry.id,
-            employeeId: newEntry.manpowerId,
-            role: newEntry.role,
-            dateStart: newEntry.dateStart,
-            dateEnd: newEntry.dateEnd,
-            isActive: newEntry.isActive,
-          }),
-        }).catch(() => console.warn('Gagal simpan Riwayat Jabatan baru ke backend.'));
+        api.post('/api/role-history', {
+          entryId: newEntry.id,
+          employeeId: newEntry.manpowerId,
+          role: newEntry.role,
+          dateStart: newEntry.dateStart,
+          dateEnd: newEntry.dateEnd,
+          isActive: newEntry.isActive,
+        }).catch((err) => {
+          console.error('Gagal simpan Riwayat Jabatan baru ke backend:', err);
+          alert(`Gagal menyimpan riwayat jabatan baru ke database: ${err.message}\n\nCoba simpan ulang perubahan jabatannya.`);
+        });
 
         return [newEntry, ...closed];
       });
@@ -465,27 +480,39 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   // berelasi 1:1 via id/nik ke tabel employees.
   const handleAssignPayroll = (e: React.FormEvent) => {
     e.preventDefault();
+    console.log('[Assign Gaji] handleAssignPayroll dipanggil', { selectedEmployeeId, assignRole, assignProject });
 
     if (!selectedEmployeeId || !selectedEmployee) {
+      console.log('[Assign Gaji] BERHENTI: belum pilih karyawan');
       triggerNotification("Pilih karyawan dari Database Karyawan terlebih dahulu!", "error");
       return;
     }
     if (!assignRole || !assignProject) {
+      console.log('[Assign Gaji] BERHENTI: jabatan/proyek kosong');
       triggerNotification("Pilih Jabatan dan Proyek terlebih dahulu!", "error");
       return;
     }
+
+    if (!selectedEmployee.employeeType) {
+      console.log('[Assign Gaji] BERHENTI: karyawan belum punya employeeType', selectedEmployee);
+      triggerNotification("Karyawan ini belum punya Tipe Karyawan & rate gaji. Isi dulu di Database Karyawan.", "error");
+      return;
+    }
+    console.log('[Assign Gaji] Lolos semua validasi, lanjut bikin data...');
 
     const newItem: Manpower = {
       id: selectedEmployee.id,
       name: selectedEmployee.fullName,
       role: assignRole,
       project: assignProject,
-      status: 'Hadir',
+      status: 'Tidak Hadir',
       overtimeHours: 0,
-      basicSalary: parseInt(assignBasicSalary) || 0,
-      overtimeRate: parseInt(assignOvertimeRate) || 0,
-      allowance: parseInt(assignAllowance) || 0,
-      standbyRate: parseInt(assignStandbyRate) || 0
+      employeeType: selectedEmployee.employeeType,
+      basicSalary: selectedEmployee.basicSalary || 0,
+      dailyRate: selectedEmployee.dailyRate || 0,
+      overtimeRate: selectedEmployee.overtimeRate || 0,
+      allowance: selectedEmployee.allowance || 0,
+      standbyRate: selectedEmployee.standbyRate || 0
     };
 
     // Jabatan & Proyek adalah data employment -> sinkronkan balik ke master
@@ -494,8 +521,9 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       emp.id === selectedEmployee.id ? { ...emp, role: assignRole, project: assignProject } : emp
     )));
 
-    // Buat record genesis di Riwayat Gaji, efektif mulai hari ini.
-    const genesisAmount = parseInt(assignBasicSalary) || 0;
+    // Buat record genesis di Riwayat Gaji, efektif mulai hari ini (khusus Bulanan -
+    // Harian nggak punya "gaji bulanan" tetap, dihitung dari attendance).
+    const genesisAmount = selectedEmployee.basicSalary || 0;
     if (genesisAmount > 0) {
       setSalaryHistory((prev) => [
         {
@@ -516,18 +544,43 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     // Buat record genesis di Riwayat Penempatan Proyek juga - PENTING supaya kalau
     // nanti karyawan ini dipindah proyek lagi, sistem punya "penempatan aktif" yang
     // bisa ditutup dan dicatat sebagai riwayat (tanpa ini, site pertama dia kerja
-    // tidak akan pernah tercatat di riwayat).
-    setProjectHistory((prev) => [
-      {
-        id: `PLC-${selectedEmployee.id}-${Date.now()}`,
-        manpowerId: selectedEmployee.id,
-        project: assignProject,
-        dateStart: toTodayStr(),
-        dateEnd: null,
-        isActive: true,
-      },
-      ...prev,
-    ]);
+    // tidak akan pernah tercatat di riwayat). Guard: cuma bikin kalau BELUM ada
+    // entri aktif buat kombinasi karyawan+proyek ini - biar nggak numpuk duplikat
+    // kalau tombol Assign Gaji kepencet berkali-kali buat orang yang sama.
+    const alreadyActivePlacement = projectHistory.some(
+      (p) => p.manpowerId === selectedEmployee.id && p.project === assignProject && p.isActive
+    );
+    const placementEntryId = `PLC-${selectedEmployee.id}-${Date.now()}`;
+    if (!alreadyActivePlacement) {
+      // Kalau orang ini kebetulan masih punya penempatan aktif di proyek LAIN,
+      // tutup dulu itu (dianggap "pindah") - biar dia nggak nyangkut aktif di
+      // dua proyek sekaligus dan muncul di Tim & Penugasan proyek yang salah.
+      const otherActivePlacements = projectHistory.filter(
+        (p) => p.manpowerId === selectedEmployee.id && p.project !== assignProject && p.isActive
+      );
+      if (otherActivePlacements.length > 0) {
+        const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        setProjectHistory((prev) => prev.map((p) =>
+          otherActivePlacements.some((o) => o.id === p.id) ? { ...p, isActive: false, dateEnd: yesterday } : p
+        ));
+        otherActivePlacements.forEach((p) => {
+          api.put(`/api/project-placements/${p.id}`, { isActive: false, dateEnd: yesterday }).catch((err) => {
+            console.error('Gagal tutup penempatan lama di proyek lain:', err);
+          });
+        });
+      }
+      setProjectHistory((prev) => [
+        {
+          id: placementEntryId,
+          manpowerId: selectedEmployee.id,
+          project: assignProject,
+          dateStart: toTodayStr(),
+          dateEnd: null,
+          isActive: true,
+        },
+        ...prev,
+      ]);
+    }
 
     // Buat record genesis di Riwayat Jabatan juga, dengan alasan yang sama seperti di atas.
     setRoleHistory((prev) => [
@@ -542,7 +595,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       ...prev,
     ]);
 
-    // Langsung masukin ke Absensi hari ini juga (status Hadir) - biar konek, nggak
+    // Langsung masukin ke Absensi hari ini juga (default Tidak Hadir) - biar konek, nggak
     // perlu klik "Tambah Karyawan" lagi di Absensi.
     addToTodayAttendance(newItem);
 
@@ -552,6 +605,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     setShowAssignForm(false);
     triggerNotification(`Gaji untuk ${selectedEmployee.fullName} berhasil disimpan!`);
 
+    console.log('[Assign Gaji] Mengirim ke backend /api/manpower...', newItem);
     api.post('/api/manpower', {
       employeeId: newItem.id,
       name: newItem.name,
@@ -566,8 +620,10 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       basicSalary: newItem.basicSalary || 0,
       allowance: newItem.allowance || 0,
       overtimeRate: newItem.overtimeRate || 0,
+    }).then((res) => {
+      console.log('[Assign Gaji] BERHASIL disimpan ke backend:', res);
     }).catch((err) => {
-      console.error('Gagal simpan manpower baru ke backend:', err);
+      console.error('[Assign Gaji] GAGAL simpan manpower baru ke backend:', err);
       // Rollback tampilan supaya nggak keliatan "berhasil" padahal nggak kesimpen di database
       setManpowerList((prev) => prev.filter((m) => m.id !== newItem.id));
       alert(`GAGAL menyimpan payroll ke database: ${err.message}\n\nData TIDAK tersimpan - coba lagi. Kemungkinan ID "${newItem.id}" sudah pernah dipakai sebelumnya (cek Prisma Studio).`);
@@ -588,15 +644,27 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       }).catch((err) => console.error('Gagal simpan Riwayat Gaji genesis ke backend:', err));
     }
 
-    // Sync genesis Riwayat Penempatan Proyek ke backend.
-    api.post('/api/project-placements', {
-      entryId: `PLC-${selectedEmployee.id}-${Date.now()}`,
-      employeeId: selectedEmployee.id,
-      project: assignProject,
-      dateStart: toTodayStr(),
-      dateEnd: null,
-      isActive: true,
-    }).catch((err) => console.error('Gagal simpan Riwayat Penempatan genesis ke backend:', err));
+    // Sync genesis Riwayat Penempatan Proyek ke backend (cuma kalau tadi beneran
+    // bikin entri baru, dan pakai ID yang SAMA dengan yang disimpan di state lokal).
+    console.log('[Assign Gaji] alreadyActivePlacement?', alreadyActivePlacement, '- placementEntryId:', placementEntryId);
+    if (!alreadyActivePlacement) {
+      console.log('[Assign Gaji] Mengirim Riwayat Penempatan ke backend /api/project-placements...');
+      api.post('/api/project-placements', {
+        entryId: placementEntryId,
+        employeeId: selectedEmployee.id,
+        project: assignProject,
+        dateStart: toTodayStr(),
+        dateEnd: null,
+        isActive: true,
+      }).then((res) => {
+        console.log('[Assign Gaji] BERHASIL simpan Riwayat Penempatan:', res);
+      }).catch((err) => {
+        console.error('[Assign Gaji] GAGAL simpan Riwayat Penempatan genesis ke backend:', err);
+        alert(`GAGAL menyimpan penugasan proyek ke database: ${err.message}`);
+      });
+    } else {
+      console.log('[Assign Gaji] TIDAK mengirim Riwayat Penempatan - dianggap udah ada entri aktif buat proyek ini.');
+    }
 
     // Sync genesis Riwayat Jabatan ke backend.
     api.post('/api/role-history', {
@@ -875,49 +943,40 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Gaji Pokok (IDR)</label>
-                    <input
-                      type="number"
-                      required
-                      min="0"
-                      value={assignBasicSalary}
-                      onChange={(e) => setAssignBasicSalary(e.target.value)}
-                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Rate Lembur / Jam (IDR)</label>
-                    <input
-                      type="number"
-                      required
-                      min="0"
-                      value={assignOvertimeRate}
-                      onChange={(e) => setAssignOvertimeRate(e.target.value)}
-                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Tunjangan (IDR/bulan)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={assignAllowance}
-                      onChange={(e) => setAssignAllowance(e.target.value)}
-                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] uppercase text-slate-500 mb-1">Rate Standby / Hari (IDR)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={assignStandbyRate}
-                      onChange={(e) => setAssignStandbyRate(e.target.value)}
-                      className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold"
-                    />
-                  </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  <span className="text-[10px] uppercase text-slate-500 font-bold block mb-2">Rate Payroll (dari Database Karyawan)</span>
+                  {!selectedEmployee.employeeType ? (
+                    <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-700">
+                      ⚠️ Karyawan ini belum punya Tipe Karyawan & rate gaji di Database Karyawan. Buka <span className="font-bold">Database Karyawan → Edit</span> dulu buat isi Tipe (Harian/Bulanan) dan rate-nya, baru assign gaji di sini.
+                    </div>
+                  ) : selectedEmployee.employeeType === 'Bulanan' ? (
+                    <div>
+                      <span className="text-[10px] text-slate-400">Gaji Pokok / Bulan</span>
+                      <div className="text-sm font-bold text-slate-800">Rp {(selectedEmployee.basicSalary || 0).toLocaleString('id-ID')}</div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <span className="text-[10px] text-slate-400">Gaji Harian (Full Day)</span>
+                        <div className="text-sm font-bold text-slate-800">Rp {(selectedEmployee.dailyRate || 0).toLocaleString('id-ID')}</div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400">Rate Standby</span>
+                        <div className="text-sm font-bold text-slate-800">Rp {(selectedEmployee.standbyRate || 0).toLocaleString('id-ID')}</div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400">Rate Overtime / 0.5 Jam</span>
+                        <div className="text-sm font-bold text-slate-800">Rp {(selectedEmployee.overtimeRate || 0).toLocaleString('id-ID')}</div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400">Allowance</span>
+                        <div className="text-sm font-bold text-slate-800">Rp {(selectedEmployee.allowance || 0).toLocaleString('id-ID')}</div>
+                      </div>
+                    </div>
+                  )}
+                  <span className="text-[9px] text-slate-400 block mt-2">
+                    Mau ubah nominalnya? Ubah langsung di <span className="font-bold">Database Karyawan</span> - rate udah nggak bisa diedit dari sini lagi.
+                  </span>
                 </div>
               </div>
             )}
@@ -958,7 +1017,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
               <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                 <th className="py-3 px-4">Karyawan (ID)</th>
                 <th className="py-3 px-4">Role & Proyek</th>
-                <th className="py-3 px-4 text-right">Gaji Pokok</th>
+                <th className="py-3 px-4 text-right">Gaji Pokok (Bulanan)</th>
+                <th className="py-3 px-4 text-right">Rate Hadir (Harian)</th>
                 <th className="py-3 px-4 text-right">Rate Lembur / Jam</th>
                 <th className="py-3 px-4 text-right">Tunjangan</th>
                 <th className="py-3 px-4 text-right">Rate Standby</th>
@@ -973,7 +1033,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                   <tr key={m.id} className={cn("hover:bg-slate-50/50 transition-colors", isEditing && "bg-blue-50/20")}>
                     <td className="py-3 px-4">
                       {/* Nama & NIK ditarik langsung dari Database Karyawan (join by id) */}
-                      <div className="font-bold text-slate-800">{m.name}</div>
+                      <div className="font-bold text-slate-800"><button onClick={() => setEmployeeDetailTarget(m.id)} className="hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{m.name}</button></div>
                       <span className="text-[9px] font-mono font-semibold text-slate-400">
                         {m.id}{m.nik ? ` · ${m.nik}` : ""}
                       </span>
@@ -1026,41 +1086,17 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                         );
                       })()}
                     </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-purple-700">
+                      <span>{m.dailyRate ? formatIDR(m.dailyRate) : '-'}</span>
+                    </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-blue-600">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editForm.overtimeRate}
-                          onChange={(e) => setEditForm(prev => ({ ...prev, overtimeRate: parseInt(e.target.value) || 0 }))}
-                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs text-blue-600"
-                        />
-                      ) : (
-                        <span>{formatIDR(m.overtimeRate || 0)}</span>
-                      )}
+                      <span>{formatIDR(m.overtimeRate || 0)}</span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-purple-600">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editForm.allowance}
-                          onChange={(e) => setEditForm(prev => ({ ...prev, allowance: parseInt(e.target.value) || 0 }))}
-                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs text-purple-600"
-                        />
-                      ) : (
-                        <span>{formatIDR(m.allowance || 0)}</span>
-                      )}
+                      <span>{formatIDR(m.allowance || 0)}</span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-amber-600">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editForm.standbyRate}
-                          onChange={(e) => setEditForm(prev => ({ ...prev, standbyRate: parseInt(e.target.value) || 0 }))}
-                          className="w-24 bg-white border border-slate-200 text-right p-1 rounded font-bold text-xs text-amber-600"
-                        />
-                      ) : (
-                        <span>{formatIDR(m.standbyRate || 0)}</span>
-                      )}
+                      <span>{formatIDR(m.standbyRate || 0)}</span>
                     </td>
                     <td className="py-3 px-4 text-center">
                       {isEditing ? (
@@ -1104,7 +1140,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
               })}
               {filteredList.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="text-center py-8 text-slate-400 text-xs">
+                  <td colSpan={8} className="text-center py-8 text-slate-400 text-xs">
                     Belum ada data payroll. Klik "Atur Gaji" untuk menambahkan dari Database Karyawan.
                   </td>
                 </tr>
@@ -1173,12 +1209,11 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Nominal Gaji Baru (Rp)</label>
-                        <input
-                          type="number"
-                          value={ubahGajiForm.amount}
-                          onChange={(e) => setUbahGajiForm((f) => ({ ...f, amount: e.target.value }))}
+                        <CurrencyInput
                           placeholder="Contoh: 5500000"
                           className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          value={ubahGajiForm.amount}
+                          onChange={(v) => setUbahGajiForm((f) => ({ ...f, amount: v }))}
                         />
                       </div>
                       <div>

@@ -6,11 +6,26 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* Kunci tinggi lapisan paling luar ke tinggi layar. Tanpa ini, #root ikut
+   memanjang mengikuti isinya, jadi SELURUH halaman bisa di-scroll ke bawah
+   dan muncul area kosong di bawah dashboard - padahal yang seharusnya
+   di-scroll cuma area konten di dalam (<main>), bukan halamannya. */
+html, body, #root {
+  height: 100%;
+}
+
 body {
   font-family: 'Inter', sans-serif;
   -webkit-font-smoothing: antialiased;
   background-color: #F8FAFC;
   color: #1e293b;
+  overflow: hidden;
+}
+
+/* Halaman login PENGECUALIAN - dia butuh halaman bisa di-scroll sendiri
+   kalau layarnya pendek (mis. HP), jadi kuncian di atas dilepas di sana. */
+body:has(.lgn-root) {
+  overflow: auto;
 }
 
 .scrollbar-hide::-webkit-scrollbar {

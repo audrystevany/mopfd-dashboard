@@ -19,11 +19,13 @@ import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
 
 export function SummaryCards({ role, onNavigate, onNavigateMandays }: { role: Role; onNavigate?: () => void; onNavigateMandays?: () => void }) {
-  const { manpowerList, attendanceHistory } = useAppContext();
+  const { manpowerList, employees, attendanceHistory, invoiceList } = useAppContext();
   
   if (role === 'Manpower / Staff') return null;
 
-  const totalManpower = manpowerList.length;
+  // Total Manpower dihitung dari Database Karyawan (Employee) - bukan dari
+  // Manpower/Basis Data Payroll, biar keitung meskipun belum sempat di-assign gaji.
+  const totalManpower = employees.length;
   let activeMandays = 0;
   attendanceHistory.forEach(day => {
     day.records.forEach(r => {
@@ -32,6 +34,15 @@ export function SummaryCards({ role, onNavigate, onNavigateMandays }: { role: Ro
       }
     });
   });
+
+  // Total Management Fee SELURUH PROYEK - dijumlahkan dari semua invoice yang
+  // ada (tiap invoice nyimpen management fee-nya sendiri saat di-generate).
+  // Jadi begitu ada invoice baru dibuat di proyek manapun, angka di sini ikut
+  // nambah otomatis.
+  const totalManagementFee = invoiceList.reduce((sum, inv) => sum + (inv.managementFee || 0), 0);
+  const jumlahProyekBerinvoice = new Set(
+    invoiceList.filter((inv) => (inv.managementFee || 0) > 0).map((inv) => inv.kodeProject)
+  ).size;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
@@ -53,8 +64,12 @@ export function SummaryCards({ role, onNavigate, onNavigateMandays }: { role: Ro
       
       <Card className="p-4 rounded-xl border-l-4 border-l-blue-500">
         <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Project Management Fee</p>
-        <h2 className="text-2xl font-bold text-blue-600">$124,500</h2>
-        <p className="text-[11px] text-slate-400 font-medium mt-1">Fixed 5.0% Calculation</p>
+        <h2 className="text-2xl font-bold text-blue-600">Rp {totalManagementFee.toLocaleString('id-ID')}</h2>
+        <p className="text-[11px] text-slate-400 font-medium mt-1">
+          {jumlahProyekBerinvoice > 0
+            ? `Total dari ${jumlahProyekBerinvoice} proyek · seluruh invoice`
+            : 'Belum ada invoice dengan management fee'}
+        </p>
       </Card>
     </div>
   );

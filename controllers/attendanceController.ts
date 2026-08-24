@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { broadcastChange } from "../lib/socket";
 
 export async function getAttendance(req: Request, res: Response) {
   try {
@@ -19,7 +20,7 @@ export async function getAttendance(req: Request, res: Response) {
 // jadi upsert paling pas.
 export async function upsertAttendance(req: Request, res: Response) {
   try {
-    const { date, employeeId, name, role, project, employeeType, status, shift, overtimeHours } = req.body;
+    const { date, employeeId, name, role, project, employeeType, status, shift, overtimeHours, allowanceGiven, dailyRate, standbyRate, overtimeRate } = req.body;
 
     const record = await prisma.attendanceRecord.upsert({
       where: {
@@ -33,6 +34,10 @@ export async function upsertAttendance(req: Request, res: Response) {
         status,
         shift,
         overtimeHours,
+        allowanceGiven,
+        dailyRate,
+        standbyRate,
+        overtimeRate,
       },
       create: {
         date,
@@ -44,9 +49,14 @@ export async function upsertAttendance(req: Request, res: Response) {
         status,
         shift,
         overtimeHours,
+        allowanceGiven,
+        dailyRate,
+        standbyRate,
+        overtimeRate,
       },
     });
 
+    broadcastChange("attendance", "updated", record, req);
     res.status(200).json(record);
   } catch (err) {
     console.error(err);
@@ -65,6 +75,7 @@ export async function deleteAttendance(req: Request, res: Response) {
       },
     });
 
+    broadcastChange("attendance", "deleted", { date, employeeId }, req);
     res.json({
       success: true,
     });

@@ -9,31 +9,17 @@ import { Card, CardTitle } from './Card';
 import { cn } from '../lib/utils';
 import { Role, Manpower, SalaryHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry } from '../types';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 
 // ============================================================================
 // DATA LAYER
 // Roster (nama, role, proyek, tipe, rate) ditarik LANGSUNG dari manpowerList &
 // employees via AppContext - jadi konek ke Database Karyawan & Basis Data
-// Payroll, bukan orang fiktif. "SPK Harian" = employeeType 'Harian' di data
-// real, "PKWT" = employeeType 'Bulanan'. Yang masih simulasi cuma lapisan
-// "histori kehadiran harian" (siapa hadir/lembur di tanggal berapa) karena
-// attendanceHistory asli baru terisi sebatas periode yang sudah digenerate
-// admin di menu Absensi - belum cukup panjang untuk mengisi grafik tahunan.
+// Payroll. Histori kehadiran harian juga sudah ASLI, ditarik dari
+// attendanceHistory (context, konek ke backend) - bukan simulasi lagi.
+// Periode yang belum pernah diisi absensinya di menu Absensi otomatis
+// kosong/nol di sini, bukan dikarang-karang.
 // ============================================================================
-function mulberry32(seed: number) {
-  let t = seed;
-  return function () {
-    t += 0x6d2b79f5;
-    let r = Math.imul(t ^ (t >>> 15), 1 | t);
-    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
-  return h >>> 0;
-}
 const formatRupiah = (v: number) => `Rp ${Math.round(v).toLocaleString('id-ID')}`;
 const formatNum = (v: number) => Math.round(v).toLocaleString('id-ID');
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -48,7 +34,6 @@ type MetricType = 'Payroll' | 'Mandays' | 'Overtime';
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const TODAY = new Date();
-const POOL_DAYS = 1830; // ~5 tahun, cukup untuk cakupan filter Yearly
 
 interface RosterPerson {
   id: string;
@@ -80,21 +65,23 @@ interface PeriodRow {
   rangeEnd: string;
 }
 
-function buildDailyPool(roster: RosterPerson[]): DailyRecord[] {
+function buildRealPool(roster: RosterPerson[], attendanceHistory: { date: string; records: Manpower[] }[]): DailyRecord[] {
   if (roster.length === 0) return [];
-  const rand = mulberry32(20260731);
+  const rosterIds = new Set(roster.map((r) => r.id));
   const pool: DailyRecord[] = [];
-  for (let i = POOL_DAYS - 1; i >= 0; i--) {
-    const date = addDays(TODAY, -i);
-    const dateStr = toDateStr(date);
-    const isWeekend = date.getDay() === 0 || date.getDay() === 6;
-    roster.forEach((person) => {
-      const attendChance = isWeekend ? 0.15 : 0.88;
-      const present = rand() < attendChance;
-      const overtimeHours = present && rand() < 0.3 ? Math.round((1 + rand() * 4) * 2) / 2 : 0;
-      pool.push({ personId: person.id, date: dateStr, mandayValue: present ? 1 : 0, overtimeHours });
+  attendanceHistory.forEach((day) => {
+    day.records.forEach((rec) => {
+      if (!rosterIds.has(rec.id)) return;
+      // Standby & Dinas Luar dianggap tetap kerja (ikut kehitung manday)
+      const present = rec.status === 'Hadir' || rec.status === 'Standby' || rec.status === 'Dinas Luar';
+      pool.push({
+        personId: rec.id,
+        date: day.date,
+        mandayValue: present ? 1 : 0,
+        overtimeHours: rec.overtimeHours || 0,
+      });
     });
-  }
+  });
   return pool;
 }
 
@@ -159,7 +146,7 @@ const METRIC_COLORS: Record<MetricType, string> = {
 };
 
 export function MandaysPayrollWidget({ role }: { role: Role }) {
-  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, setProjectHistory, setRoleHistory, setAttendanceHistory, availableRoles: refRoles, availableProjects: refProjects } = useAppContext();
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, availableProjects: refProjects, setEmployeeDetailTarget } = useAppContext();
 
   const roster: RosterPerson[] = useMemo(() => manpowerList.map((m) => ({
     id: m.id,
@@ -172,7 +159,7 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
     overtimeRate: m.overtimeRate || 0,
   })), [manpowerList]);
 
-  const pool = useMemo(() => buildDailyPool(roster), [roster]);
+  const pool = useMemo(() => buildRealPool(roster, attendanceHistory), [roster, attendanceHistory]);
 
   const [periodType, setPeriodType] = useState<PeriodType>('monthly');
   const [employeeType, setEmployeeType] = useState<EmployeeType>('Semua');
@@ -198,10 +185,8 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
   const [addEmployeeId, setAddEmployeeId] = useState('');
   const [addRole, setAddRole] = useState(refRoles[0] || '');
   const [addProject, setAddProject] = useState(refProjects[0] || '');
-  const [addType, setAddType] = useState<'Harian' | 'Bulanan'>('Harian');
-  const [addDailyRate, setAddDailyRate] = useState('150000');
-  const [addBasicSalary, setAddBasicSalary] = useState('4500000');
-  const [addOvertimeRate, setAddOvertimeRate] = useState('20000');
+  // Rate (Gaji Harian/Standby/Overtime/Allowance/Gaji Pokok) TIDAK diinput manual
+  // lagi di sini - diambil langsung dari master Employee (Database Karyawan).
 
   const unassignedEmployees = employees.filter((e) => !manpowerList.some((m) => m.id === e.id));
   const filteredUnassigned = unassignedEmployees.filter((e) =>
@@ -209,13 +194,13 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
   );
 
   // Begitu karyawan baru di-assign ke proyek, langsung masukin dia ke Absensi hari ini
-  // (status Hadir) - supaya admin nggak perlu klik "Tambah Karyawan" lagi di Absensi.
+  // (default Tidak Hadir, tinggal diubah manual di Absensi kalau orangnya beneran masuk hari itu).
   const addToTodayAttendance = (manpower: Manpower) => {
     const today = toDateStr(TODAY);
     const record: Manpower = {
       ...manpower,
-      status: 'Hadir',
-      shift: manpower.employeeType === 'Harian' ? 'Pagi' : undefined,
+      status: 'Tidak Hadir',
+      shift: undefined,
       overtimeHours: 0,
     };
     setAttendanceHistory((prev) => {
@@ -228,28 +213,73 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
       }
       return [...prev, { date: today, records: [record] }].sort((a, b) => b.date.localeCompare(a.date));
     });
+
+    api.post('/api/attendance', {
+        date: today,
+        employeeId: record.id,
+        name: record.name,
+        role: record.role,
+        project: record.project,
+        employeeType: record.employeeType || null,
+        status: record.status,
+        shift: record.shift || null,
+        overtimeHours: record.overtimeHours || 0,
+        dailyRate: record.dailyRate ?? null,
+        standbyRate: record.standbyRate ?? null,
+        overtimeRate: record.overtimeRate ?? null,
+      }).catch(() => console.warn('Gagal simpan absensi awal ke backend.'));
   };
 
   const handleAddEmployee = () => {
     const emp = employees.find((e) => e.id === addEmployeeId);
     if (!emp) return;
+    if (!emp.employeeType) {
+      alert('Karyawan ini belum punya Tipe Karyawan & rate gaji di Database Karyawan. Isi dulu di sana sebelum ditambahkan ke sini.');
+      return;
+    }
 
     const newManpower: Manpower = {
       id: emp.id,
       name: emp.fullName,
       role: addRole,
       project: addProject,
-      employeeType: addType,
-      status: 'Hadir',
+      employeeType: emp.employeeType,
+      status: 'Tidak Hadir',
       overtimeHours: 0,
-      dailyRate: addType === 'Harian' ? parseInt(addDailyRate) || 0 : undefined,
-      basicSalary: addType === 'Bulanan' ? parseInt(addBasicSalary) || 0 : undefined,
-      overtimeRate: parseInt(addOvertimeRate) || 0,
+      dailyRate: emp.dailyRate || 0,
+      standbyRate: emp.standbyRate || 0,
+      allowance: emp.allowance || 0,
+      basicSalary: emp.basicSalary || 0,
+      overtimeRate: emp.overtimeRate || 0,
     };
     setManpowerList((prev) => [newManpower, ...prev]);
     setEmployees((prev) => prev.map((e) => (e.id === emp.id ? { ...e, role: addRole, project: addProject } : e)));
 
-    if (addType === 'Bulanan' && newManpower.basicSalary) {
+    // Ini yang KELEWAT sebelumnya - data Manpower cuma kesimpen di tampilan,
+    // nggak pernah dikirim ke backend. Makanya "Jumlah Manpower" balik ke 0
+    // tiap kali halaman di-refresh, padahal Riwayat Gaji/Penempatan/Jabatan-nya
+    // udah kesimpen duluan.
+    api.post('/api/manpower', {
+      employeeId: newManpower.id,
+      name: newManpower.name,
+      role: newManpower.role,
+      project: newManpower.project,
+      employeeType: newManpower.employeeType || null,
+      status: newManpower.status,
+      shift: newManpower.shift || null,
+      overtimeHours: newManpower.overtimeHours,
+      dailyRate: newManpower.dailyRate || 0,
+      standbyRate: newManpower.standbyRate || 0,
+      basicSalary: newManpower.basicSalary || 0,
+      allowance: newManpower.allowance || 0,
+      overtimeRate: newManpower.overtimeRate || 0,
+    }).catch((err) => {
+      console.error('Gagal simpan manpower baru ke backend:', err);
+      setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
+      alert(`GAGAL menyimpan karyawan ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
+    });
+
+    if (emp.employeeType === 'Bulanan' && newManpower.basicSalary) {
       const genesis: SalaryHistoryEntry = {
         id: `SAL-${emp.id}-${Date.now()}`,
         manpowerId: emp.id,
@@ -266,17 +296,50 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
 
     // Genesis Riwayat Penempatan Proyek - supaya kalau nanti karyawan ini dipindah
     // proyek lagi, site pertama dia kerja tetap tercatat (bukan cuma proyek barunya).
-    setProjectHistory((prev) => [
-      {
-        id: `PLC-${emp.id}-${Date.now()}`,
-        manpowerId: emp.id,
+    // Guard: cuma bikin kalau BELUM ada entri aktif buat kombinasi karyawan+proyek
+    // ini, biar nggak numpuk duplikat kalau ditambahin berkali-kali buat orang yang sama.
+    const alreadyActivePlacement = projectHistory.some(
+      (p) => p.manpowerId === emp.id && p.project === addProject && p.isActive
+    );
+    const placementEntryId = `PLC-${emp.id}-${Date.now()}`;
+    if (!alreadyActivePlacement) {
+      // Kalau orang ini kebetulan masih punya penempatan aktif di proyek LAIN,
+      // tutup dulu itu (dianggap "pindah") - biar dia nggak nyangkut aktif di
+      // dua proyek sekaligus dan muncul di Tim & Penugasan proyek yang salah.
+      const otherActivePlacements = projectHistory.filter(
+        (p) => p.manpowerId === emp.id && p.project !== addProject && p.isActive
+      );
+      if (otherActivePlacements.length > 0) {
+        const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        setProjectHistory((prev) => prev.map((p) =>
+          otherActivePlacements.some((o) => o.id === p.id) ? { ...p, isActive: false, dateEnd: yesterday } : p
+        ));
+        otherActivePlacements.forEach((p) => {
+          api.put(`/api/project-placements/${p.id}`, { isActive: false, dateEnd: yesterday }).catch((err) => {
+            console.error('Gagal tutup penempatan lama di proyek lain:', err);
+          });
+        });
+      }
+      setProjectHistory((prev) => [
+        {
+          id: placementEntryId,
+          manpowerId: emp.id,
+          project: addProject,
+          dateStart: toDateStr(TODAY),
+          dateEnd: null,
+          isActive: true,
+        },
+        ...prev,
+      ]);
+      api.post('/api/project-placements', {
+        entryId: placementEntryId,
+        employeeId: emp.id,
         project: addProject,
         dateStart: toDateStr(TODAY),
         dateEnd: null,
         isActive: true,
-      },
-      ...prev,
-    ]);
+      }).catch((err) => console.error('Gagal simpan Riwayat Penempatan genesis ke backend:', err));
+    }
 
     // Genesis Riwayat Jabatan, sama alasannya seperti Riwayat Penempatan Proyek di atas.
     setRoleHistory((prev) => [
@@ -297,9 +360,6 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
     setShowAddForm(false);
     setAddEmployeeId('');
     setAddSearch('');
-    setAddDailyRate('150000');
-    setAddBasicSalary('4500000');
-    setAddOvertimeRate('20000');
   };
 
   // --------------------------------------------------------------------
@@ -651,28 +711,36 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
                   {refProjects.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </div>
-              <div>
-                <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Tipe Karyawan</label>
-                <select value={addType} onChange={(e) => setAddType(e.target.value as 'Harian' | 'Bulanan')} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer">
-                  <option value="Harian">SPK Harian</option>
-                  <option value="Bulanan">PKWT (Bulanan)</option>
-                </select>
+              <div className="sm:col-span-2">
+                {(() => {
+                  const selectedEmp = employees.find((e) => e.id === addEmployeeId);
+                  if (!addEmployeeId) return null;
+                  if (!selectedEmp?.employeeType) {
+                    return (
+                      <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-700">
+                        ⚠️ Karyawan ini belum punya Tipe Karyawan & rate gaji di Database Karyawan. Isi dulu di sana.
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+                        Rate Payroll ({selectedEmp.employeeType}) - dari Database Karyawan
+                      </span>
+                      {selectedEmp.employeeType === 'Bulanan' ? (
+                        <span className="text-xs font-bold text-slate-800">Gaji Pokok: Rp {(selectedEmp.basicSalary || 0).toLocaleString('id-ID')}</span>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <span>Gaji Harian: <b>Rp {(selectedEmp.dailyRate || 0).toLocaleString('id-ID')}</b></span>
+                          <span>Standby: <b>Rp {(selectedEmp.standbyRate || 0).toLocaleString('id-ID')}</b></span>
+                          <span>Overtime/0.5j: <b>Rp {(selectedEmp.overtimeRate || 0).toLocaleString('id-ID')}</b></span>
+                          <span>Allowance: <b>Rp {(selectedEmp.allowance || 0).toLocaleString('id-ID')}</b></span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
-              <div>
-                <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Rate Lembur / Jam (Rp)</label>
-                <input type="number" value={addOvertimeRate} onChange={(e) => setAddOvertimeRate(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
-              </div>
-              {addType === 'Harian' ? (
-                <div>
-                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Daily Rate (Rp)</label>
-                  <input type="number" value={addDailyRate} onChange={(e) => setAddDailyRate(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
-                </div>
-              ) : (
-                <div>
-                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Gaji Pokok Bulanan (Rp)</label>
-                  <input type="number" value={addBasicSalary} onChange={(e) => setAddBasicSalary(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
-                </div>
-              )}
             </div>
 
             <div className="flex justify-end gap-2">
@@ -707,7 +775,7 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
               ) : (
                 filteredEmployeeRows.map((e) => (
                   <tr key={e.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="py-3 px-4 font-bold text-slate-800">{e.name}</td>
+                    <td className="py-3 px-4 font-bold text-slate-800"><button onClick={() => setEmployeeDetailTarget(e.id)} className="hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{e.name}</button></td>
                     <td className="py-3 px-4 text-slate-600">{e.role}</td>
                     <td className="py-3 px-4 text-slate-600">{e.project}</td>
                     <td className="py-3 px-4">

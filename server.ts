@@ -11,10 +11,20 @@ import salaryHistoryRoutes from "./routes/salaryHistory";
 import kpiRoutes from "./routes/kpi";
 import insuranceRoutes from "./routes/insurance";
 import recruitmentRoutes from "./routes/recruitment";
+import rateHistoryRoutes from "./routes/rateHistory";
+import projectMetaRoutes from "./routes/projectMeta";
+import referenceListRoutes from "./routes/referenceList";
+import quotationRoutes from "./routes/quotation";
+import authRoutes from "./routes/auth";
+import userRoutes from "./routes/user";
+import rbacRoutes from "./routes/rbac";
+import certificationRoutes from "./routes/certification";
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
+import { initSocket } from './lib/socket';
 
 // Setup Supabase (opsional jika butuh validasi token dari backend)
 const supabaseUrl = process.env.SUPABASE_URL || '';
@@ -23,30 +33,20 @@ const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabase
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = 80;
 
   app.use(express.json());
 
-  // Middleware RBAC (Security First)
-  const requireRole = (allowedRoles: string[]) => {
-    return async (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      // Dalam implementasi nyata, baca token dari headers: req.headers.authorization
-      // Di sini kita gunakan mock user dari header untuk demo
-      const userRole = req.headers['x-user-role'] as string;
-      
-      if (!userRole) {
-         res.status(401).json({ error: 'Unauthorized: Missing role' });
-         return;
-      }
-      
-      if (!allowedRoles.includes(userRole) && userRole !== 'Super Admin') {
-         res.status(403).json({ error: 'Forbidden: Insufficient permissions' });
-         return;
-      }
-      
-      next();
-    };
-  };
+  // CATATAN KEAMANAN:
+  // Middleware RBAC berbasis header 'x-user-role' SUDAH DIHAPUS. Header itu
+  // dikirim dari browser sehingga siapa pun bisa memalsukannya (cukup kirim
+  // 'x-user-role: Super Admin' lewat curl/Postman/Burp) - artinya bukan
+  // pengaman sama sekali.
+  //
+  // Otorisasi sekarang HANYA lewat middleware/authMiddleware.ts, yang:
+  //   1. memverifikasi tanda tangan JWT, lalu
+  //   2. mengambil ulang data user (termasuk role) DARI DATABASE.
+  // Jadi role tidak pernah dipercaya dari sisi client.
 
   // API Routes
   app.get('/api/health', (req, res) => {
@@ -66,6 +66,14 @@ async function startServer() {
   app.use("/api/kpi", kpiRoutes);
   app.use("/api/insurance", insuranceRoutes);
   app.use("/api/recruitment", recruitmentRoutes);
+  app.use("/api/rate-history", rateHistoryRoutes);
+  app.use("/api/project-meta", projectMetaRoutes);
+  app.use("/api/reference-list", referenceListRoutes);
+  app.use("/api/quotations", quotationRoutes);
+  app.use("/api/auth", authRoutes);
+  app.use("/api/users", userRoutes);
+  app.use("/api/rbac", rbacRoutes);
+  app.use("/api/certifications", certificationRoutes);
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== 'production') {
@@ -82,8 +90,15 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // Socket.IO butuh nempel ke HTTP server mentah (bukan langsung ke Express
+  // app) - REST API tetap jalan persis sama seperti sebelumnya, cuma sekarang
+  // dibungkus http.createServer() biar Socket.IO bisa numpang di port yang sama.
+  const httpServer = http.createServer(app);
+  initSocket(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    console.log(`Socket.IO realtime aktif di port yang sama.`);
   });
 }
 

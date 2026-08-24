@@ -5,10 +5,30 @@ import {
   deleteAttendance,
 } from "../controllers/attendanceController";
 
+
+import {
+  authenticateToken,
+  requireRole,
+} from "../middleware/authMiddleware";
+
 const router = Router();
 
-router.get("/", getAttendance);
-router.post("/", upsertAttendance);
-router.delete("/:date/:employeeId", deleteAttendance);
+router.get(
+  "/",
+  authenticateToken,
+  getAttendance
+);
+router.post(
+  "/",
+  authenticateToken,
+  requireRole(["Super Admin", "Admin"]),
+  upsertAttendance
+);
+router.delete(
+  "/:date/:employeeId",
+  authenticateToken,
+  requireRole(["Super Admin", "Admin"]),
+  deleteAttendance
+);
 
 export default router;

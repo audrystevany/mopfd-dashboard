@@ -1,6 +1,6 @@
 import React from 'react';
 import { 
-  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check
+  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check, Trash2
 } from 'lucide-react';
 import { 
   KpiLeaderboardWidget, RecruitmentWidget, MandaysRecapWidget 
@@ -10,6 +10,7 @@ import { ProjectInvoiceListWidget } from './Projectinvoicelistwidget';
 import { Role } from '../types';
 import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 
 interface ProjectModuleWidgetProps {
   role: Role;
@@ -34,6 +35,8 @@ export function ProjectModuleWidget({
     setAvailableProjects: setRefProjects,
     projectMeta,
     setProjectMeta,
+    projectHistory,
+    setProjectHistory,
   } = useAppContext();
   // Default to null, so it shows the project selection menu first
   const [selectedProject, setSelectedProject] = React.useState<string | null>(null);
@@ -69,32 +72,103 @@ export function ProjectModuleWidget({
 
   const handleAddRole = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newRoleInput.trim() && !refRoles.includes(newRoleInput.trim())) {
-      setRefRoles([...refRoles, newRoleInput.trim()]);
+    const value = newRoleInput.trim();
+    if (value && !refRoles.includes(value)) {
+      setRefRoles([...refRoles, value]);
       setNewRoleInput("");
+      api.post('/api/reference-list', { type: 'role', value }).catch((err) => {
+        console.error('Gagal simpan Role baru ke backend:', err);
+        setRefRoles((prev) => prev.filter((r) => r !== value));
+        alert(`Gagal menyimpan Role ke database: ${err.message}\n\nData TIDAK tersimpan.`);
+      });
     }
   };
   const handleRemoveRole = (roleToRemove: string) => {
+    const before = refRoles;
     setRefRoles(refRoles.filter(r => r !== roleToRemove));
+    api.delete(`/api/reference-list/role/${encodeURIComponent(roleToRemove)}`).catch((err) => {
+      console.error('Gagal hapus Role di backend:', err);
+      setRefRoles(before);
+      alert(`Gagal menghapus Role dari database: ${err.message}\n\nData dikembalikan ke tampilan.`);
+    });
   };
   const handleAddProject = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newProjectInput.trim() && !refProjects.includes(newProjectInput.trim())) {
-      setRefProjects([...refProjects, newProjectInput.trim()]);
+    const value = newProjectInput.trim();
+    if (value && !refProjects.includes(value)) {
+      setRefProjects([...refProjects, value]);
       setNewProjectInput("");
+      api.post('/api/reference-list', { type: 'project', value }).catch((err) => {
+        console.error('Gagal simpan Project baru ke backend:', err);
+        setRefProjects((prev) => prev.filter((p) => p !== value));
+        alert(`Gagal menyimpan Project ke database: ${err.message}\n\nData TIDAK tersimpan.`);
+      });
     }
   };
   const handleRemoveProject = (projectToRemove: string) => {
+    const before = refProjects;
     setRefProjects(refProjects.filter(p => p !== projectToRemove));
+    api.delete(`/api/reference-list/project/${encodeURIComponent(projectToRemove)}`).catch((err) => {
+      console.error('Gagal hapus Project di backend:', err);
+      setRefProjects(before);
+      alert(`Gagal menghapus Project dari database: ${err.message}\n\nData dikembalikan ke tampilan.`);
+    });
   };
 
-  // Default kalau proyek belum pernah diisi PM/Divisi/Status-nya
-  const getProjectMeta = (proj: string) => projectMeta[proj] || { manager: '', divisi: '', status: 'Belum Mulai' as const };
+  // Default kalau proyek belum pernah diisi PM/Divisi/Status/Tanggal-nya
+  const getProjectMeta = (proj: string) => projectMeta[proj] || { manager: '', divisi: '', status: 'Belum Mulai' as const, dateStart: '', dateEnd: '' };
 
   // Pola Edit/Simpan (bukan langsung editable) - biar nggak gampang kesenggol.
   // Klik "Edit" dulu baru bisa ubah, klik "Simpan" buat commit, atau "Batal" buat batalin.
   const [editingMetaProject, setEditingMetaProject] = React.useState<string | null>(null);
-  const [metaDraft, setMetaDraft] = React.useState<{ manager: string; divisi: string; status: 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai' }>({ manager: '', divisi: '', status: 'Belum Mulai' });
+  const [metaDraft, setMetaDraft] = React.useState<{ manager: string; divisi: string; status: 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai'; dateStart: string; dateEnd: string }>({ manager: '', divisi: '', status: 'Belum Mulai', dateStart: '', dateEnd: '' });
+
+  // Edit tanggal PENUGASAN karyawan (beda dari tanggal proyek) - satu baris
+  // per entri di Riwayat Penempatan Proyek (ProjectPlacementEntry).
+  const [editingPlacementId, setEditingPlacementId] = React.useState<string | null>(null);
+  const [placementDraft, setPlacementDraft] = React.useState<{ dateStart: string; dateEnd: string }>({ dateStart: '', dateEnd: '' });
+  const [showTeamPanel, setShowTeamPanel] = React.useState(false);
+
+  const startEditPlacement = (entry: { id: string; dateStart: string; dateEnd: string | null }) => {
+    setEditingPlacementId(entry.id);
+    setPlacementDraft({ dateStart: entry.dateStart, dateEnd: entry.dateEnd || '' });
+  };
+  const cancelEditPlacement = () => setEditingPlacementId(null);
+  const saveEditPlacement = (entryId: string) => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    // Karyawan dianggap masih aktif kalau belum ada tanggal selesai, ATAU
+    // tanggal selesainya masih di masa depan.
+    const stillActive = !placementDraft.dateEnd || placementDraft.dateEnd >= today;
+    setProjectHistory((prev) => prev.map((p) => (
+      p.id === entryId ? { ...p, dateStart: placementDraft.dateStart, dateEnd: placementDraft.dateEnd || null, isActive: stillActive } : p
+    )));
+    api.put(`/api/project-placements/${entryId}`, {
+      dateStart: placementDraft.dateStart,
+      dateEnd: placementDraft.dateEnd || null,
+      isActive: stillActive,
+    }).catch((err) => {
+      console.error('Gagal update tanggal penugasan ke backend:', err);
+      alert(`Gagal menyimpan perubahan tanggal penugasan ke database: ${err.message}`);
+    });
+    setEditingPlacementId(null);
+  };
+
+  const handleDeletePlacement = (entry: { id: string; project: string; manpowerId: string }) => {
+    const person = manpowerList.find((m) => m.id === entry.manpowerId);
+    if (!window.confirm(`Hapus penugasan ${person?.name || entry.manpowerId} di proyek "${entry.project}" ini? Ini cuma menghapus riwayat penugasannya, bukan data karyawannya.`)) return;
+    const before = projectHistory.find((p) => p.id === entry.id);
+    setProjectHistory((prev) => prev.filter((p) => p.id !== entry.id));
+    api.delete(`/api/project-placements/${entry.id}`).catch((err) => {
+      // 404 = record ini emang udah nggak ada di database (misal sisa data
+      // lama yang emang gagal tersimpan sebelumnya) - hasil akhirnya SAMA
+      // kayak berhasil dihapus, jadi nggak perlu di-rollback/tampilin error.
+      if (err?.message?.includes('(404)')) return;
+      console.error('Gagal hapus Riwayat Penempatan di backend:', err);
+      if (before) setProjectHistory((prev) => [before, ...prev]);
+      alert(`Gagal menghapus dari database: ${err.message}\n\nData dikembalikan ke tampilan.`);
+    });
+  };
 
   const startEditMeta = (proj: string) => {
     setEditingMetaProject(proj);
@@ -104,6 +178,18 @@ export function ProjectModuleWidget({
   const saveEditMeta = (proj: string) => {
     setProjectMeta((prev) => ({ ...prev, [proj]: metaDraft }));
     setEditingMetaProject(null);
+    // Sinkronkan ke backend juga (upsert by nama proyek) - biar nggak ilang pas refresh.
+    api.post('/api/project-meta', {
+      projectName: proj,
+      manager: metaDraft.manager || null,
+      divisi: metaDraft.divisi || null,
+      status: metaDraft.status,
+      dateStart: metaDraft.dateStart || null,
+      dateEnd: metaDraft.dateEnd || null,
+    }).catch((err) => {
+      console.error('Gagal simpan Meta Proyek ke backend:', err);
+      alert(`Gagal menyimpan info proyek ke database: ${err.message}\n\nCoba ulangi lagi.`);
+    });
   };
 
   const STATUS_BADGE_CLASS: Record<string, string> = {
@@ -295,6 +381,37 @@ export function ProjectModuleWidget({
             </h2>
           </div>
 
+          {/* Dashboard Ringkasan - dihitung otomatis dari data master proyek
+              (projectMeta), jadi begitu status/info proyek berubah, angka di
+              sini ikut ke-update otomatis juga. */}
+          {(() => {
+            const realProjects = availableProjects.filter((p) => p !== 'Semua');
+            const total = realProjects.length;
+            const onGoing = realProjects.filter((p) => getProjectMeta(p).status === 'Sedang Berjalan').length;
+            const notStarted = realProjects.filter((p) => getProjectMeta(p).status === 'Belum Mulai').length;
+            const completed = realProjects.filter((p) => getProjectMeta(p).status === 'Selesai').length;
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Total Proyek</span>
+                  <span className="text-xl font-bold text-slate-800 block mt-0.5">{total}</span>
+                </div>
+                <div className="bg-blue-50 border border-blue-100 rounded-xl p-3">
+                  <span className="text-[9px] font-bold text-blue-500 uppercase tracking-wider block">On Going</span>
+                  <span className="text-xl font-bold text-blue-700 block mt-0.5">{onGoing}</span>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Not Started</span>
+                  <span className="text-xl font-bold text-slate-600 block mt-0.5">{notStarted}</span>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-3">
+                  <span className="text-[9px] font-bold text-emerald-500 uppercase tracking-wider block">Completed</span>
+                  <span className="text-xl font-bold text-emerald-700 block mt-0.5">{completed}</span>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -303,6 +420,8 @@ export function ProjectModuleWidget({
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Project Manager</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Divisi</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Status</th>
+                  <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Tanggal Mulai</th>
+                  <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Tanggal Selesai</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Edit Info</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Jumlah Manpower</th>
                   <th className="px-4 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-right">Aksi</th>
@@ -387,6 +506,34 @@ export function ProjectModuleWidget({
                                 </span>
                               )}
                             </td>
+                            <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                              {proj === 'Semua' ? (
+                                <span className="text-slate-300 text-xs">-</span>
+                              ) : isEditingRow ? (
+                                <input
+                                  type="date"
+                                  value={metaDraft.dateStart}
+                                  onChange={(e) => setMetaDraft((d) => ({ ...d, dateStart: e.target.value }))}
+                                  className="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                />
+                              ) : (
+                                <span className="text-xs font-mono text-slate-600">{meta.dateStart || <span className="text-slate-300">-</span>}</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                              {proj === 'Semua' ? (
+                                <span className="text-slate-300 text-xs">-</span>
+                              ) : isEditingRow ? (
+                                <input
+                                  type="date"
+                                  value={metaDraft.dateEnd}
+                                  onChange={(e) => setMetaDraft((d) => ({ ...d, dateEnd: e.target.value }))}
+                                  className="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                />
+                              ) : (
+                                <span className="text-xs font-mono text-slate-600">{meta.dateEnd || <span className="text-slate-300">-</span>}</span>
+                              )}
+                            </td>
                             <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                               {proj === 'Semua' ? (
                                 <span className="text-slate-300 text-xs">-</span>
@@ -411,7 +558,7 @@ export function ProjectModuleWidget({
                                 <button
                                   onClick={() => startEditMeta(proj)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-bold rounded-lg transition-colors"
-                                  title="Edit Project Manager, Divisi, & Status"
+                                  title="Edit Project Manager, Divisi, Status, & Tanggal"
                                 >
                                   <Pencil className="w-3 h-3" /> Edit
                                 </button>
@@ -474,6 +621,159 @@ export function ProjectModuleWidget({
             Active: {tabs.find(t => t.id === activeTab)?.name}
           </div>
         </div>
+
+        {/* Info Proyek - PM, Divisi, Status, periode proyek, & jumlah manpower.
+            Semua ditarik LANGSUNG dari data master proyek (projectMeta), jadi
+            begitu diedit dari sini atau dari halaman list, otomatis ke-update
+            di seluruh sistem. */}
+        {selectedProject !== 'Semua' && (
+          <div className="px-6 py-4 border-b border-slate-100 bg-white">
+            {(() => {
+              const meta = getProjectMeta(selectedProject as string);
+              const headcount = manpowerList.filter((m) => m.project === selectedProject).length;
+              return (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Project Manager</span>
+                    <span className="text-xs font-bold text-slate-800 mt-0.5 block">{meta.manager || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Divisi</span>
+                    <span className="text-xs font-bold text-slate-800 mt-0.5 block">{meta.divisi || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Status</span>
+                    <span className={cn("inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold", STATUS_BADGE_CLASS[meta.status])}>{meta.status}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Periode Proyek</span>
+                    <span className="text-xs font-bold text-slate-800 mt-0.5 block font-mono">{meta.dateStart || '-'} &rarr; {meta.dateEnd || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Jumlah Manpower</span>
+                    <span className="text-xs font-bold text-blue-700 mt-0.5 block">{headcount} orang</span>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* Tim & Penugasan - daftar karyawan yang pernah/sedang ditugaskan ke
+            proyek ini, dengan tanggal mulai/selesai PENUGASAN yang bisa diedit
+            terpisah dari tanggal proyek. Absensi otomatis cuma nampilin
+            karyawan yang tanggalnya nyakup tanggal absensi itu. */}
+        {selectedProject !== 'Semua' && (() => {
+          const teamEntries = projectHistory
+            .filter((p) => p.project === selectedProject)
+            .sort((a, b) => (b.isActive ? 1 : 0) - (a.isActive ? 1 : 0) || b.dateStart.localeCompare(a.dateStart));
+          return (
+            <div className="px-6 py-4 border-b border-slate-100 bg-white">
+              <button
+                onClick={() => setShowTeamPanel(!showTeamPanel)}
+                className="flex items-center justify-center px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors border border-slate-200 gap-1.5"
+              >
+                <UserPlus className="w-3.5 h-3.5 text-slate-600" />
+                Tim & Penugasan ({teamEntries.length})
+              </button>
+
+              {showTeamPanel && (
+                <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        <th className="px-3 py-2">Nama</th>
+                        <th className="px-3 py-2">Tanggal Mulai Penugasan</th>
+                        <th className="px-3 py-2">Tanggal Selesai Penugasan</th>
+                        <th className="px-3 py-2 text-center">Status</th>
+                        <th className="px-3 py-2 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {teamEntries.length === 0 ? (
+                        <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-400">Belum ada karyawan yang pernah ditugaskan ke proyek ini.</td></tr>
+                      ) : (
+                        teamEntries.map((entry) => {
+                          const person = manpowerList.find((m) => m.id === entry.manpowerId);
+                          const isEditingRow = editingPlacementId === entry.id;
+                          return (
+                            <tr key={entry.id} className="hover:bg-slate-50/50 transition-colors">
+                              <td className="px-3 py-2 text-xs font-bold text-slate-800">{person?.name || entry.manpowerId}</td>
+                              <td className="px-3 py-2">
+                                {isEditingRow ? (
+                                  <input
+                                    type="date"
+                                    value={placementDraft.dateStart}
+                                    onChange={(e) => setPlacementDraft((d) => ({ ...d, dateStart: e.target.value }))}
+                                    className="bg-white border border-blue-300 rounded-lg px-2 py-1 text-xs font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                  />
+                                ) : (
+                                  <span className="text-xs font-mono text-slate-600">{entry.dateStart}</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                {isEditingRow ? (
+                                  <input
+                                    type="date"
+                                    value={placementDraft.dateEnd}
+                                    onChange={(e) => setPlacementDraft((d) => ({ ...d, dateEnd: e.target.value }))}
+                                    className="bg-white border border-blue-300 rounded-lg px-2 py-1 text-xs font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                  />
+                                ) : (
+                                  <span className="text-xs font-mono text-slate-600">{entry.dateEnd || <span className="text-slate-300">- (masih aktif)</span>}</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <span className={cn(
+                                  "px-2 py-0.5 rounded-full text-[9px] font-bold uppercase",
+                                  entry.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                                )}>
+                                  {entry.isActive ? 'Aktif' : 'Selesai'}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                {isEditingRow ? (
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button onClick={() => saveEditPlacement(entry.id)} className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 rounded transition-colors" title="Simpan">
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button onClick={cancelEditPlacement} className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded transition-colors" title="Batal">
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      onClick={() => startEditPlacement(entry)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-bold rounded-lg transition-colors"
+                                      title="Edit tanggal penugasan"
+                                    >
+                                      <Pencil className="w-3 h-3" /> Edit
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeletePlacement(entry)}
+                                      className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-500 hover:text-rose-700 rounded transition-colors"
+                                      title="Hapus penugasan ini"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                  <span className="text-[9px] text-slate-400 font-medium block px-3 py-2 bg-slate-50/50">
+                    Absensi cuma nampilin karyawan pada tanggal yang berada di antara Tanggal Mulai & Selesai Penugasan-nya masing-masing.
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Tab Selector Links */}
         <div className="flex flex-col sm:flex-row border-b border-slate-100 bg-white">

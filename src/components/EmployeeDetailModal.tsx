@@ -32,6 +32,8 @@ export function EmployeeDetailModal() {
     projectHistory,
     roleHistory,
     fitToWorkRecords,
+    salaryHistory,
+    rateHistory,
   } = useAppContext();
 
   if (!employeeDetailTarget) return null;
@@ -172,6 +174,108 @@ export function EmployeeDetailModal() {
               <span className="font-bold text-amber-800">{detailEmployee.emergencyContactPhone || '-'}</span>
             </div>
           </div>
+
+          {/* Master Rate Payroll - satu-satunya tempat rate ini diedit (lewat form
+              Tambah/Edit Karyawan), nggak bisa lagi dari Atur Gaji atau Project */}
+          {detailEmployee.employeeType === 'Harian' && (
+            <div>
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Master Rate Payroll (Harian)</h3>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs bg-blue-50 border border-blue-100 rounded-lg p-3 mb-3">
+                <div><span className="text-blue-600/70">Gaji Harian (Full Day)</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.dailyRate || 0).toLocaleString('id-ID')}</span></div>
+                <div><span className="text-blue-600/70">Rate Standby</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.standbyRate || 0).toLocaleString('id-ID')}</span></div>
+                <div><span className="text-blue-600/70">Rate Overtime / 0.5 Jam</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.overtimeRate || 0).toLocaleString('id-ID')}</span></div>
+                <div><span className="text-blue-600/70">Allowance</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.allowance || 0).toLocaleString('id-ID')}</span></div>
+              </div>
+
+              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+                Riwayat Rate (Terbaru &rarr; Terlama) - dipakai OTOMATIS pas hitung gaji sesuai tanggalnya
+              </span>
+              <div className="space-y-1.5">
+                {rateHistory.filter((r) => r.manpowerId === detailEmployee.id).length === 0 ? (
+                  <span className="text-[11px] text-slate-400">Belum ada riwayat rate tercatat.</span>
+                ) : (
+                  rateHistory
+                    .filter((r) => r.manpowerId === detailEmployee.id)
+                    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))
+                    .map((r) => (
+                      <div key={r.id} className="bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[10px] text-slate-500 font-mono">{r.effectiveFrom} &rarr; {r.effectiveTo || 'sekarang'}</span>
+                          <span className={cn(
+                            "text-[9px] px-2 py-0.5 rounded font-bold uppercase",
+                            r.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                          )}>
+                            {r.isActive ? 'Aktif' : 'Selesai'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
+                          <span>Harian: <b className="text-slate-800">Rp {r.dailyRate.toLocaleString('id-ID')}</b></span>
+                          <span>Standby: <b className="text-slate-800">Rp {r.standbyRate.toLocaleString('id-ID')}</b></span>
+                          <span>Overtime: <b className="text-slate-800">Rp {r.overtimeRate.toLocaleString('id-ID')}</b></span>
+                          <span>Allowance: <b className="text-slate-800">Rp {r.allowance.toLocaleString('id-ID')}</b></span>
+                        </div>
+                      </div>
+                    ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Gaji Bulanan + Riwayat Gaji - histori LENGKAP, nggak pernah ketimpa.
+              Tiap kali Gaji Pokok diubah di Edit Karyawan, entri lama otomatis
+              ditutup (isi tanggal berakhirnya) dan entri baru dibuka - jadi semua
+              nominal yang pernah berlaku tetap kelihatan di sini. */}
+          {detailEmployee.employeeType === 'Bulanan' && (
+            <div>
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Gaji Pokok Bulanan</h3>
+              <div className="bg-blue-50 border border-blue-100 rounded-lg p-3 mb-3">
+                <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">Gaji Aktif Saat Ini</span>
+                <span className="text-sm font-bold text-blue-800">Rp {(detailEmployee.basicSalary || 0).toLocaleString('id-ID')} / bulan</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 mb-3">
+                <div className="bg-amber-50 border border-amber-100 rounded-lg p-3">
+                  <span className="text-[9px] font-bold text-amber-600 uppercase tracking-wider block">Allowance / Bulan</span>
+                  <span className="text-xs font-bold text-amber-800">Rp {(detailEmployee.allowance || 0).toLocaleString('id-ID')}</span>
+                </div>
+                <div className="bg-purple-50 border border-purple-100 rounded-lg p-3">
+                  <span className="text-[9px] font-bold text-purple-600 uppercase tracking-wider block">Rate Standby</span>
+                  <span className="text-xs font-bold text-purple-800">Rp {(detailEmployee.standbyRate || 0).toLocaleString('id-ID')}</span>
+                </div>
+                <div className="bg-blue-50 border border-blue-100 rounded-lg p-3">
+                  <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">Overtime / 0.5 Jam</span>
+                  <span className="text-xs font-bold text-blue-800">Rp {(detailEmployee.overtimeRate || 0).toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+
+              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Riwayat Gaji (Terbaru &rarr; Terlama)</span>
+              <div className="space-y-1.5">
+                {salaryHistory.filter((s) => s.manpowerId === detailEmployee.id).length === 0 ? (
+                  <span className="text-[11px] text-slate-400">Belum ada riwayat gaji tercatat.</span>
+                ) : (
+                  salaryHistory
+                    .filter((s) => s.manpowerId === detailEmployee.id)
+                    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))
+                    .map((s) => (
+                      <div key={s.id} className="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-800 block">Rp {s.amount.toLocaleString('id-ID')} / bulan</span>
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            {s.effectiveFrom} &rarr; {s.effectiveTo || 'sekarang'}
+                          </span>
+                        </div>
+                        <span className={cn(
+                          "text-[9px] px-2 py-0.5 rounded font-bold uppercase",
+                          s.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                        )}>
+                          {s.isActive ? 'Aktif' : 'Selesai'}
+                        </span>
+                      </div>
+                    ))
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Riwayat Penempatan Proyek */}
           <div>

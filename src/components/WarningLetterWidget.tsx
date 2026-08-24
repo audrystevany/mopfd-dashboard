@@ -7,6 +7,7 @@ import {
 import { Card, CardTitle } from './Card';
 import { Role, WarningLetter } from '../types';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 
 export function WarningLetterWidget({ 
@@ -20,7 +21,7 @@ export function WarningLetterWidget({
   onNavigate?: () => void;
   filterProject?: string;
 }) {
-  const { warningLetters, setWarningLetters, manpowerList } = useAppContext();
+  const { warningLetters, setWarningLetters, manpowerList, projectHistory, setEmployeeDetailTarget } = useAppContext();
   
   // Search and Filter States
   const [searchQuery, setSearchQuery] = useState('');
@@ -38,6 +39,17 @@ export function WarningLetterWidget({
   // Form State
   const [showAddForm, setShowAddForm] = useState(false);
   const [selectedManpowerId, setSelectedManpowerId] = useState('');
+
+  // Karyawan baru dianggap "aktif" di suatu proyek kalau ada entri Riwayat
+  // Penempatan yang masih aktif buat kombinasi orang+proyek itu. Kalau belum
+  // ada histori penempatan sama sekali (data lama), tetap ditampilkan sebagai
+  // fallback. Ini nyegah nama karyawan yang udah dipindah/dihapus dari
+  // penugasan proyek itu masih nongol di dropdown pemilihan SP.
+  const isActiveInProject = (manpowerId: string, project: string): boolean => {
+    const entries = projectHistory.filter((p) => p.manpowerId === manpowerId && p.project === project);
+    if (entries.length === 0) return true;
+    return entries.some((e) => e.isActive);
+  };
   const [spType, setSpType] = useState<'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist'>('SP 1');
   const [issueDate, setIssueDate] = useState(new Date().toISOString().split('T')[0]);
   const [reason, setReason] = useState('');
@@ -99,24 +111,22 @@ export function WarningLetterWidget({
     setWarningLetters([newSP, ...warningLetters]);
 
     // Kirim juga ke backend biar beneran kesimpen ke database.
-    fetch('/api/warning-letters', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        letterId: newSP.id,
-        employeeId: newSP.manpowerId,
-        employeeName: newSP.manpowerName,
-        project: newSP.project,
-        role: newSP.role,
-        type: newSP.type,
-        dateIssued: newSP.dateIssued,
-        reason: newSP.reason,
-        status: newSP.status,
-        notes: newSP.notes || null,
-        authorizedBy: newSP.authorizedBy,
-      }),
-    }).catch(() => {
-      console.warn('Gagal simpan Surat Peringatan ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    api.post('/api/warning-letters', {
+      letterId: newSP.id,
+      employeeId: newSP.manpowerId,
+      employeeName: newSP.manpowerName,
+      project: newSP.project,
+      role: newSP.role,
+      type: newSP.type,
+      dateIssued: newSP.dateIssued,
+      reason: newSP.reason,
+      status: newSP.status,
+      notes: newSP.notes || null,
+      authorizedBy: newSP.authorizedBy,
+    }).catch((err) => {
+      console.error('Gagal simpan Surat Peringatan ke backend:', err);
+      setWarningLetters((prev) => prev.filter((l) => l.id !== newSP.id));
+      alert(`Gagal menyimpan Surat Peringatan ke database: ${err.message}\n\nData TIDAK tersimpan.`);
     });
     
     // Reset Form
@@ -135,27 +145,30 @@ export function WarningLetterWidget({
   };
 
   const handleUpdateStatus = (id: string, nextStatus: 'Aktif' | 'Selesai' | 'Batal') => {
+    const before = warningLetters.find((l) => l.id === id);
     setWarningLetters(prev => prev.map(letter => {
       if (letter.id === id) {
         return { ...letter, status: nextStatus };
       }
       return letter;
     }));
-    fetch(`/api/warning-letters/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
-    }).catch(() => {
-      console.warn('Gagal update status Surat Peringatan ke backend.');
+    api.put(`/api/warning-letters/${id}`, { status: nextStatus }).catch((err) => {
+      console.error('Gagal update status Surat Peringatan ke backend:', err);
+      if (before) setWarningLetters((prev) => prev.map((l) => (l.id === id ? before : l)));
+      alert(`Gagal menyimpan perubahan status ke database: ${err.message}`);
+      return;
     });
     triggerNotification(`Status Surat Peringatan diubah menjadi ${nextStatus}.`);
   };
 
   const handleDeleteSP = (id: string) => {
     if (confirm('Apakah Anda yakin ingin menghapus surat peringatan ini secara permanen dari sistem?')) {
+      const before = warningLetters.find((l) => l.id === id);
       setWarningLetters(prev => prev.filter(letter => letter.id !== id));
-      fetch(`/api/warning-letters/${id}`, { method: 'DELETE' }).catch(() => {
-        console.warn('Gagal hapus Surat Peringatan di backend.');
+      api.delete(`/api/warning-letters/${id}`).catch((err) => {
+        console.error('Gagal hapus Surat Peringatan di backend:', err);
+        if (before) setWarningLetters((prev) => [before, ...prev]);
+        alert(`Gagal menghapus dari database: ${err.message}\n\nData dikembalikan ke tampilan.`);
       });
       triggerNotification('Surat Peringatan berhasil dihapus dari sistem.');
     }
@@ -230,7 +243,7 @@ export function WarningLetterWidget({
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-800">{letter.manpowerName}</span>
+                    <button onClick={() => setEmployeeDetailTarget(letter.manpowerId)} className="hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer"><span className="font-bold text-slate-800">{letter.manpowerName}</span></button>
                     <span className={cn(
                       "text-[9px] px-1.5 py-0.5 rounded font-bold uppercase",
                       letter.type === 'SP 1' ? "bg-amber-100 text-amber-700" :
@@ -324,7 +337,7 @@ export function WarningLetterWidget({
                   className="w-full bg-white border border-slate-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-700 cursor-pointer"
                 >
                   <option value="">-- Pilih Karyawan --</option>
-                  {manpowerList.filter(m => !filterProject || filterProject === 'Semua' || m.project === filterProject).map(m => (
+                  {manpowerList.filter(m => !filterProject || filterProject === 'Semua' || (m.project === filterProject && isActiveInProject(m.id, filterProject))).map(m => (
                     <option key={m.id} value={m.id}>{m.name} - ID: {m.id} ({m.role} - {m.project})</option>
                   ))}
                 </select>
@@ -513,7 +526,7 @@ export function WarningLetterWidget({
                     </td>
                     <td className="px-4 py-3">
                       <div>
-                        <span className="font-bold text-slate-900 block">{letter.manpowerName}</span>
+                        <button onClick={() => setEmployeeDetailTarget(letter.manpowerId)} className="font-bold text-slate-900 block hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{letter.manpowerName}</button>
                         <span className="text-[10px] text-slate-400 font-mono">ID: {letter.manpowerId} &bull; {letter.role}</span>
                       </div>
                     </td>

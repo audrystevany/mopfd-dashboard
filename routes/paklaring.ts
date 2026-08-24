@@ -6,11 +6,36 @@ import {
   deletePaklaring,
 } from "../controllers/paklaringController";
 
+
+import {
+  authenticateToken,
+  requireRole,
+} from "../middleware/authMiddleware";
+
 const router = Router();
 
-router.get("/", getPaklaring);
-router.post("/", createPaklaring);
-router.put("/:id", updatePaklaring);
-router.delete("/:id", deletePaklaring);
+router.get(
+  "/",
+  authenticateToken,
+  getPaklaring
+);
+router.post(
+  "/",
+  authenticateToken,
+  requireRole(["Super Admin", "Admin"]),
+  createPaklaring
+);
+router.put(
+  "/:id",
+  authenticateToken,
+  requireRole(["Super Admin", "Admin"]),
+  updatePaklaring
+);
+router.delete(
+  "/:id",
+  authenticateToken,
+  requireRole(["Super Admin", "Admin"]),
+  deletePaklaring
+);
 
 export default router;

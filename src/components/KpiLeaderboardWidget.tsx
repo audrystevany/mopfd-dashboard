@@ -15,6 +15,7 @@ import {
   mockRecruitment, mockSalary, mockManpower
 } from '../data';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
 
@@ -27,7 +28,7 @@ export function KpiLeaderboardWidget({
   onNavigate?: () => void; 
   filterProject?: string;
 }) {
-  const { kpiList, setKpiList, manpowerList } = useAppContext();
+  const { kpiList, setKpiList, manpowerList, projectHistory } = useAppContext();
   const [showAddForm, setShowAddForm] = useState(false);
   const [selectedManpowerId, setSelectedManpowerId] = useState("");
   const [score, setScore] = useState<number | "">("");
@@ -62,18 +63,10 @@ export function KpiLeaderboardWidget({
       const newList = [...kpiList];
       newList[existingKpiIdx] = { ...newList[existingKpiIdx], score: Number(score), trend: newTrend };
       setKpiList(newList.sort((a, b) => b.score - a.score));
-      fetch(`/api/kpi/${manpower.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ score: Number(score), trend: newTrend }),
-      }).catch(() => console.warn('Gagal update KPI ke backend.'));
+      api.put(`/api/kpi/${manpower.id}`, { score: Number(score), trend: newTrend }).catch(() => console.warn('Gagal update KPI ke backend.'));
     } else {
       setKpiList([...kpiList, { id: manpower.id, name: manpower.name, score: Number(score), trend: newTrend }].sort((a, b) => b.score - a.score));
-      fetch('/api/kpi', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kpiId: manpower.id, name: manpower.name, score: Number(score), trend: newTrend }),
-      }).catch(() => console.warn('Gagal simpan KPI baru ke backend.'));
+      api.post('/api/kpi', { kpiId: manpower.id, name: manpower.name, score: Number(score), trend: newTrend }).catch(() => console.warn('Gagal simpan KPI baru ke backend.'));
     }
     
     setShowAddForm(false);
@@ -82,18 +75,28 @@ export function KpiLeaderboardWidget({
     triggerNotification(`Data KPI ${manpower.name} berhasil ditambahkan!`);
   };
 
+  // Karyawan dianggap "aktif" di suatu proyek kalau ada entri Riwayat
+  // Penempatan yang masih aktif buat kombinasi orang+proyek itu (fallback ke
+  // true kalau belum ada histori sama sekali - data lama). Nyegah nama
+  // karyawan yang udah dipindah dari proyek itu masih nongol di sini.
+  const isActiveInProject = (manpowerId: string, project: string): boolean => {
+    const entries = projectHistory.filter((p) => p.manpowerId === manpowerId && p.project === project);
+    if (entries.length === 0) return true;
+    return entries.some((e) => e.isActive);
+  };
+
   const topPerformers = [...kpiList]
     .filter(k => {
       if (!filterProject || filterProject === 'Semua') return true;
       const manpower = manpowerList.find(m => m.id === k.id);
-      return manpower?.project === filterProject;
+      return manpower?.project === filterProject && isActiveInProject(k.id, filterProject);
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, 5);
 
   const selectableManpower = manpowerList.filter(m => {
     if (!filterProject || filterProject === 'Semua') return true;
-    return m.project === filterProject;
+    return m.project === filterProject && isActiveInProject(m.id, filterProject);
   });
 
   return (

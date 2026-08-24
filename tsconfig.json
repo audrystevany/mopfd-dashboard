@@ -22,5 +22,19 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": [
+    "src",
+    "controllers",
+    "routes",
+    "lib",
+    "prisma",
+    "server.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "backup",
+    "dist",
+    "build"
+  ]
 }

@@ -4,10 +4,13 @@ import {
 } from 'recharts';
 import { 
   CheckCircle2, XCircle, Search, Plus, Filter,
-  ArrowLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight
+  ArrowLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight,
+  Check, X, Pencil
 } from 'lucide-react';
 import { Card, CardTitle } from './Card';
+import { CurrencyInput } from './CurrencyInput';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role, Manpower, WarningLetter } from '../types';
 import { STATUS_COLORS, COLORS } from './constants';
@@ -28,6 +31,7 @@ interface PayrollPeriod {
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
+const formatRp = (v: number) => `Rp ${Math.round(v).toLocaleString('id-ID')}`;
 const toDateStr = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
 function buildPeriod(startDate: Date, endDate: Date): PayrollPeriod {
@@ -91,7 +95,9 @@ const getEmployeeType = (m: Manpower): 'Harian' | 'Bulanan' => m.employeeType ??
 const STATUS_OPTIONS: Array<'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir'> = ['Hadir', 'Standby', 'Cuti', 'Tidak Hadir'];
 
 // Opsi jam overtime: 0 (tidak ada), lalu 1, 1.5, 2, 2.5, ... sampai 12
-const OVERTIME_OPTIONS: number[] = [0, ...Array.from({ length: 23 }, (_, i) => 1 + i * 0.5)];
+// Kelipatan 0.5 jam, mulai dari 0.5 (bukan 1) - sesuai satuan rate overtime
+// yang emang dihitung per setengah jam.
+const OVERTIME_OPTIONS: number[] = [0, ...Array.from({ length: 24 }, (_, i) => 0.5 + i * 0.5)];
 
 const statusBadgeClass = (status: string) => cn(
   "px-2.5 py-1 rounded text-[10px] font-bold inline-block",
@@ -137,7 +143,7 @@ function PeriodNavigator({ period, onChange }: { period: PayrollPeriod; onChange
       >
         <ChevronLeft className="w-4 h-4 text-slate-600" />
       </button>
-      <span className="text-xs font-bold text-slate-800 min-w-[160px] text-center">{period.label}</span>
+      <span className="text-xs font-bold text-slate-800 min-w-40 text-center">{period.label}</span>
       <button
         type="button"
         onClick={() => onChange(shiftPeriod(period, 1))}
@@ -160,8 +166,8 @@ function PeriodNavigator({ period, onChange }: { period: PayrollPeriod; onChange
 }
 
 export function AttendanceWidget({ role, detailed = false }: { role: Role; detailed?: boolean }) {
-  const { manpowerList, attendanceHistory: history, setAttendanceHistory: setHistory, warningLetters } = useAppContext();
-  const todayStr = new Date().toISOString().split('T')[0];
+  const { manpowerList, attendanceHistory: history, setAttendanceHistory: setHistory, warningLetters, projectHistory, employees, rateHistory, setEmployeeDetailTarget } = useAppContext();
+  const todayStr = toDateStr(new Date());
 
   React.useEffect(() => {
     if (history.length === 0) {
@@ -194,21 +200,35 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
 
   const currentData = selectedDate ? history.find(h => h.date === selectedDate) : (history.length > 0 ? history[0] : null);
 
+  // Karyawan cuma dianggap "aktif" di proyek ini pada tanggal tertentu kalau
+  // ada entri Riwayat Penempatan (ProjectPlacementEntry) yang nyakup tanggal
+  // itu. Kalau belum ada histori penempatan sama sekali buat orang itu di
+  // proyek ini (data lama sebelum fitur ini ada), tetap ditampilkan sebagai
+  // fallback biar nggak tiba-tiba "ilang" dari Absensi.
+  const isActiveInProjectOnDate = (manpowerId: string, project: string, date: string): boolean => {
+    const entries = projectHistory.filter((p) => p.manpowerId === manpowerId && p.project === project);
+    if (entries.length === 0) return true;
+    return entries.some((e) => e.dateStart <= date && (!e.dateEnd || e.dateEnd >= date));
+  };
+
   // Saat lagi Kelola Absensi tanggal tertentu (bukan mini-widget/rekap), tampilkan
   // OTOMATIS seluruh roster karyawan proyek ini (sesuai tipe Harian/Bulanan aktif) -
   // digabung sama data yang udah pernah diisi utk tanggal itu (kalau ada). Jadi admin
   // nggak perlu tambah/hapus karyawan manual lagi - tinggal atur status per orang.
+  // Roster JUGA difilter sesuai periode penugasan masing-masing karyawan, biar
+  // nama karyawan yang belum mulai/udah selesai penugasannya nggak nongol.
   const currentRecords = (selectedDate && selectedProject && viewMode !== 'rekap')
     ? manpowerList
-        .filter(m => m.project === selectedProject && getEmployeeType(m) === activeEmployeeType)
+        .filter(m => m.project === selectedProject && getEmployeeType(m) === activeEmployeeType && isActiveInProjectOnDate(m.id, selectedProject, selectedDate))
         .map(m => {
           const override = currentData?.records.find(r => r.id === m.id);
           if (override) return override;
           return {
             ...m,
-            status: 'Hadir' as const,
-            shift: activeEmployeeType === 'Harian' ? ('Pagi' as const) : undefined,
+            status: 'Tidak Hadir' as const,
+            shift: undefined,
             overtimeHours: 0,
+            allowanceGiven: false,
           };
         })
     : (currentData?.records || []).filter(m => {
@@ -227,10 +247,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // Kirim satu record absensi (upsert) ke backend - dipanggil abis local
   // state di-update, biar tampilan tetap responsif nggak nunggu network dulu.
   const syncAttendanceToBackend = (date: string, person: Manpower) => {
-    fetch('/api/attendance', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    api.post('/api/attendance', {
         date,
         employeeId: person.id,
         name: person.name,
@@ -240,8 +257,8 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         status: person.status,
         shift: person.shift || null,
         overtimeHours: person.overtimeHours || 0,
-      }),
-    }).catch(() => {
+        allowanceGiven: !!person.allowanceGiven,
+      }).catch(() => {
       console.warn('Gagal simpan absensi ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
     });
   };
@@ -250,9 +267,14 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     if (!selectedDate) return;
     const person = currentRecords.find(m => m.id === id);
     if (!person) return;
-    // Shift & Overtime cuma relevan kalau lagi Hadir/Standby - reset kalau pindah ke Cuti/Tidak Hadir
+    // Shift cuma relevan buat status Hadir (nentuin 50%/100% gaji harian).
+    // Overtime tetap relevan buat Hadir & Standby, direset kalau Cuti/Tidak Hadir.
     const isWorking = nextStatus === 'Hadir' || nextStatus === 'Standby';
-    const patch = isWorking ? { status: nextStatus } : { status: nextStatus, shift: undefined, overtimeHours: 0 };
+    const patch = nextStatus === 'Hadir'
+      ? { status: nextStatus, shift: person.shift || 'Pagi' as const }
+      : isWorking
+        ? { status: nextStatus, shift: undefined }
+        : { status: nextStatus, shift: undefined, overtimeHours: 0 };
     setHistory(prev => {
       const idx = prev.findIndex(h => h.date === selectedDate);
       if (idx >= 0) {
@@ -312,6 +334,30 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     triggerNotification(`Overtime berhasil diubah menjadi ${hours} jam`);
   };
 
+  // Toggle Allowance "diberikan" buat tanggal & orang ini aja - dijumlahkan
+  // ke Gaji Harian di Gaji Harian & Kasbon kalau dicentang. Nominal
+  // Allowance-nya sendiri diambil dari master Database Karyawan.
+  const updateAllowance = (id: string, given: boolean) => {
+    if (!selectedDate) return;
+    const person = currentRecords.find(m => m.id === id);
+    if (!person) return;
+    const patch = { allowanceGiven: given };
+    setHistory(prev => {
+      const idx = prev.findIndex(h => h.date === selectedDate);
+      if (idx >= 0) {
+        const exists = prev[idx].records.some(m => m.id === id);
+        const records = exists
+          ? prev[idx].records.map(m => m.id === id ? { ...m, ...patch } : m)
+          : [...prev[idx].records, { ...person, ...patch }];
+        const next = [...prev];
+        next[idx] = { ...next[idx], records };
+        return next;
+      }
+      return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
+    });
+    syncAttendanceToBackend(selectedDate, { ...person, ...patch });
+  };
+
   // Filtering untuk halaman Kelola Absensi
   const filteredList = currentRecords.filter(m => {
     const matchesSearch =
@@ -347,11 +393,46 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // sama (kalau ditambahkan lewat tab yang beda-beda). Kalau itu terjadi, dia tetap ditampilkan
   // sebagai 2 baris terpisah (mis. "Bambang Tri - Harian" & "Bambang Tri - Bulanan") supaya hitungan
   // Hadir/Cuti/Tidak Hadir dan info Shift-nya tidak kecampur/salah tampil.
+  // ------------------------------------------------------------------
+  // KASBON per karyawan per periode. Disimpan lokal di komponen ini dengan
+  // kunci "groupKey|tanggalAwalPeriode", jadi tiap periode punya catatan
+  // kasbonnya sendiri dan nggak kecampur antar minggu/bulan.
+  // ------------------------------------------------------------------
+  const [kasbonMap, setKasbonMap] = React.useState<Record<string, number>>({});
+  const [editKasbonKey, setEditKasbonKey] = React.useState<string | null>(null);
+  const [kasbonDraft, setKasbonDraft] = React.useState('');
+
+  const kasbonKey = (groupKey: string) => `${groupKey}|${period.dates[0] || ''}`;
+  const getKasbon = (groupKey: string) => kasbonMap[kasbonKey(groupKey)] || 0;
+  const simpanKasbon = (groupKey: string) => {
+    const nilai = parseInt(kasbonDraft, 10) || 0;
+    setKasbonMap(prev => ({ ...prev, [kasbonKey(groupKey)]: nilai }));
+    setEditKasbonKey(null);
+    setKasbonDraft('');
+  };
+
+  // Rate yang berlaku PADA tanggal tertentu - dibaca dari Riwayat Rate, sama
+  // kayak di Gaji Harian & Kasbon, biar histori lama nggak ikut berubah kalau
+  // rate master diedit belakangan.
+  const getRateForDate = (employeeId: string, date: string) => {
+    const entry = rateHistory.find(
+      r => r.manpowerId === employeeId && r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date)
+    );
+    if (entry) return entry;
+    const emp = employees.find(x => x.id === employeeId);
+    return {
+      dailyRate: emp?.dailyRate || 0,
+      standbyRate: emp?.standbyRate || 0,
+      overtimeRate: emp?.overtimeRate || 0,
+      allowance: emp?.allowance || 0,
+    };
+  };
+
   const rekapEmployees = (() => {
     if (!selectedProject) return [];
     const map = new Map<string, {
       groupKey: string; id: string; name: string; role: string; employeeType: 'Harian' | 'Bulanan';
-      records: { date: string; status: string; shift?: string }[];
+      records: { date: string; status: string; shift?: string; overtimeHours?: number; allowanceGiven?: boolean }[];
     }>();
     period.dates.forEach(date => {
       const h = history.find(x => x.date === date);
@@ -362,7 +443,11 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         if (!map.has(groupKey)) {
           map.set(groupKey, { groupKey, id: r.id, name: r.name, role: r.role, employeeType: type, records: [] });
         }
-        map.get(groupKey)!.records.push({ date, status: r.status, shift: r.shift });
+        map.get(groupKey)!.records.push({
+          date, status: r.status, shift: r.shift,
+          overtimeHours: r.overtimeHours || 0,
+          allowanceGiven: !!r.allowanceGiven,
+        });
       });
     });
     return Array.from(map.values())
@@ -372,7 +457,53 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         const standby = sortedRecords.filter(r => r.status === 'Standby').length;
         const cuti = sortedRecords.filter(r => r.status === 'Cuti').length;
         const tidakHadir = sortedRecords.filter(r => r.status === 'Tidak Hadir').length;
-        return { ...e, records: sortedRecords, hadir, standby, cuti, tidakHadir, hariTercatat: sortedRecords.length };
+
+        // ---- Hitung gaji periode ini, formula SAMA PERSIS dengan Gaji Harian
+        // & Kasbon: shift 'Pagi & Siang' = 100% gaji harian, cuma 'Pagi' ATAU
+        // 'Siang' = 50%. Standby pakai rate sendiri. Overtime per 0.5 jam.
+        // Allowance cuma kalau ditandai di absensi hari itu. Rate diambil
+        // sesuai TANGGAL-nya (dari Riwayat Rate), bukan rate master sekarang.
+        let gajiHarian = 0, gajiStandby = 0, gajiOvertime = 0, gajiAllowance = 0;
+        const emp = employees.find(x => x.id === e.id);
+
+        if (e.employeeType === 'Bulanan') {
+          // Karyawan BULANAN: gaji pokok & allowance sifatnya tetap per bulan,
+          // nggak dihitung per hari hadir. Jadi ditampilkan apa adanya sebagai
+          // hak bulan berjalan. Yang tetap dihitung per kejadian cuma Standby
+          // & Overtime, karena itu memang tergantung absensi.
+          gajiHarian = emp?.basicSalary || 0;
+          gajiAllowance = emp?.allowance || 0;
+          sortedRecords.forEach(r => {
+            if (r.status === 'Standby') gajiStandby += emp?.standbyRate || 0;
+            if ((r.status === 'Hadir' || r.status === 'Standby') && (r.overtimeHours || 0) > 0) {
+              gajiOvertime += ((r.overtimeHours || 0) / 0.5) * (emp?.overtimeRate || 0);
+            }
+          });
+        } else {
+          // Karyawan HARIAN: semuanya dihitung per hari sesuai absensi.
+          sortedRecords.forEach(r => {
+            const rate = getRateForDate(e.id, r.date);
+            if (r.status === 'Hadir') {
+              const pct = r.shift === 'Pagi & Siang' ? 1 : (r.shift === 'Pagi' || r.shift === 'Siang') ? 0.5 : 0;
+              gajiHarian += (rate.dailyRate || 0) * pct;
+            }
+            if (r.status === 'Standby') gajiStandby += rate.standbyRate || 0;
+            if ((r.status === 'Hadir' || r.status === 'Standby')) {
+              if ((r.overtimeHours || 0) > 0) gajiOvertime += ((r.overtimeHours || 0) / 0.5) * (rate.overtimeRate || 0);
+              if (r.allowanceGiven) gajiAllowance += rate.allowance || 0;
+            }
+          });
+        }
+
+        const totalGaji = gajiHarian + gajiStandby + gajiOvertime + gajiAllowance;
+        const kasbon = getKasbon(e.groupKey);
+        const totalBersih = totalGaji - kasbon;
+
+        return {
+          ...e, records: sortedRecords, hadir, standby, cuti, tidakHadir,
+          hariTercatat: sortedRecords.length,
+          gajiHarian, gajiStandby, gajiOvertime, gajiAllowance, totalGaji, kasbon, totalBersih,
+        };
       })
       .sort((a, b) => a.name.localeCompare(b.name) || a.employeeType.localeCompare(b.employeeType));
   })();
@@ -672,12 +803,13 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                         {viewMode === 'harian' && <th className="py-2.5 px-3 text-center">Shift</th>}
                                         <th className="py-2.5 px-3 text-center">Status</th>
                                         <th className="py-2.5 px-3 text-center">Overtime</th>
+                                        {viewMode === 'harian' && <th className="py-2.5 px-3 text-center">Allowance</th>}
                                       </tr>
                                     </thead>
                                     <tbody className="text-[11px] font-medium divide-y divide-slate-100">
                                       {filteredList.length === 0 ? (
                                         <tr>
-                                          <td colSpan={viewMode === 'harian' ? 6 : 5} className="py-8 text-center text-slate-400 font-medium">
+                                          <td colSpan={viewMode === 'harian' ? 7 : 5} className="py-8 text-center text-slate-400 font-medium">
                                             Belum ada karyawan {activeEmployeeType.toLowerCase()} yang terdaftar di proyek ini.
                                           </td>
                                         </tr>
@@ -688,7 +820,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                           <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
                                             <td className="py-2 px-3 font-mono font-bold text-slate-400 text-[10px]">{m.id}</td>
                                             <td className="py-2 px-3">
-                                              <span className="font-bold text-slate-800 block">{m.name}</span>
+                                              <button onClick={() => setEmployeeDetailTarget(m.id)} className="font-bold text-slate-800 block hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{m.name}</button>
                                               {(() => {
                                                 const discipline = getActiveDisciplineStatus(m, warningLetters);
                                                 return discipline ? (
@@ -701,7 +833,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                             </td>
                                             {viewMode === 'harian' && (
                                               <td className="py-2 px-3 text-center">
-                                                {isWorking ? (
+                                                {m.status === 'Hadir' ? (
                                                   <select
                                                     value={m.shift || 'Pagi'}
                                                     onChange={(e) => handleShiftChange(m.id, e.target.value as 'Pagi' | 'Siang' | 'Pagi & Siang')}
@@ -749,6 +881,25 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                                 <span className="text-slate-300">-</span>
                                               )}
                                             </td>
+                                            {viewMode === 'harian' && (
+                                              <td className="py-2 px-3 text-center">
+                                                {isWorking ? (
+                                                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={!!m.allowanceGiven}
+                                                      onChange={(e) => updateAllowance(m.id, e.target.checked)}
+                                                      className="w-3.5 h-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                                    />
+                                                    <span className={cn("text-[10px] font-bold", m.allowanceGiven ? "text-amber-700" : "text-slate-400")}>
+                                                      {m.allowanceGiven ? 'Diberikan' : 'Tidak'}
+                                                    </span>
+                                                  </label>
+                                                ) : (
+                                                  <span className="text-slate-300">-</span>
+                                                )}
+                                              </td>
+                                            )}
                                           </tr>
                                           );
                                         })
@@ -807,13 +958,17 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                       <th className="py-3 px-4 text-center text-purple-600">Standby</th>
                       <th className="py-3 px-4 text-center text-amber-600">Cuti</th>
                       <th className="py-3 px-4 text-center text-rose-600">Tidak Hadir</th>
+                      <th className="py-3 px-4 text-right">{rekapType === 'Bulanan' ? 'Gaji Pokok' : 'Gaji'}</th>
+                      <th className="py-3 px-4 text-right">Overtime</th>
+                      <th className="py-3 px-4 text-right">Kasbon</th>
+                      <th className="py-3 px-4 text-right">Total</th>
                       <th className="py-3 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="text-xs font-medium divide-y divide-slate-100">
                     {rekapEmployees.filter(e => e.employeeType === rekapType).length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-10 text-center text-slate-400">
+                        <td colSpan={11} className="py-10 text-center text-slate-400">
                           Belum ada data absensi {rekapType} untuk periode {period.label}. Generate terlebih dahulu di menu Absensi {rekapType}.
                         </td>
                       </tr>
@@ -835,6 +990,43 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                             <td className="py-3 px-4 text-center font-bold text-purple-600">{e.standby}</td>
                             <td className="py-3 px-4 text-center font-bold text-amber-600">{e.cuti}</td>
                             <td className="py-3 px-4 text-center font-bold text-rose-600">{e.tidakHadir}</td>
+                            <>
+                              {/* Gaji = pokok/harian + standby + allowance, TANPA overtime
+                                  (overtime dipisah di kolomnya sendiri) */}
+                              <td className="py-3 px-4 text-right font-mono text-slate-700" title={`Harian ${formatRp(e.gajiHarian)} + Standby ${formatRp(e.gajiStandby)} + Allowance ${formatRp(e.gajiAllowance)}`}>
+                                {formatRp(e.gajiHarian + e.gajiStandby + e.gajiAllowance)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono text-blue-600">{formatRp(e.gajiOvertime)}</td>
+                              <td className="py-3 px-4 text-right">
+                                {editKasbonKey === e.groupKey ? (
+                                  <div className="flex items-center justify-end gap-1">
+                                    <CurrencyInput
+                                      autoFocus
+                                      value={kasbonDraft}
+                                      onChange={setKasbonDraft}
+                                      onKeyDown={(ev) => { if (ev.key === 'Enter') simpanKasbon(e.groupKey); if (ev.key === 'Escape') setEditKasbonKey(null); }}
+                                      className="w-24 bg-white border border-blue-300 rounded px-1.5 py-1 text-[11px] text-right font-mono focus:outline-none focus:ring-1 focus:ring-blue-400"
+                                    />
+                                    <button onClick={() => simpanKasbon(e.groupKey)} className="p-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 rounded" title="Simpan">
+                                      <Check className="w-3 h-3" />
+                                    </button>
+                                    <button onClick={() => setEditKasbonKey(null)} className="p-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded" title="Batal">
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    onClick={() => { setEditKasbonKey(e.groupKey); setKasbonDraft(String(e.kasbon || '')); }}
+                                    className="inline-flex items-center gap-1 font-mono text-rose-600 hover:bg-rose-50 px-2 py-1 rounded transition-colors"
+                                    title="Klik untuk isi/ubah kasbon"
+                                  >
+                                    {e.kasbon > 0 ? `- ${formatRp(e.kasbon)}` : <span className="text-slate-300">isi kasbon</span>}
+                                    <Pencil className="w-3 h-3 text-slate-300" />
+                                  </button>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{formatRp(e.totalBersih)}</td>
+                            </>
                             <td className="py-3 px-4 text-right">
                               <button
                                 onClick={() => setExpandedRekapId(expandedRekapId === e.groupKey ? null : e.groupKey)}
@@ -850,17 +1042,20 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                           </tr>
                           {expandedRekapId === e.groupKey && (
                             <tr>
-                              <td colSpan={7} className="p-0 bg-slate-50/60">
+                              <td colSpan={11} className="p-0 bg-slate-50/60">
                                 <div className="p-3">
                                   <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                                    Rincian Absensi - {e.name} ({e.employeeType}, {e.hariTercatat} hari tercatat)
+                                    Rincian Absensi - {e.name} ({e.employeeType}, {e.hariTercatat} hari tercatat, total {e.records.reduce((s, r) => s + (r.overtimeHours || 0), 0)} jam overtime)
                                   </span>
-                                  <table className="w-full text-left border-collapse border border-slate-100 rounded-lg overflow-hidden bg-white">
+                                  <div className="overflow-x-auto">
+                                  <table className="w-full min-w-125 text-left border-collapse border border-slate-100 rounded-lg overflow-hidden bg-white">
                                     <thead>
                                       <tr className="bg-slate-100 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
                                         <th className="py-2 px-3">Tanggal</th>
                                         {e.employeeType === 'Harian' && <th className="py-2 px-3">Shift</th>}
                                         <th className="py-2 px-3 text-center">Status</th>
+                                        <th className="py-2 px-3 text-center">Overtime</th>
+                                        <th className="py-2 px-3 text-right">Upah Overtime</th>
                                       </tr>
                                     </thead>
                                     <tbody className="text-[11px] font-medium divide-y divide-slate-100">
@@ -877,10 +1072,29 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                           <td className="py-2 px-3 text-center">
                                             <span className={statusBadgeClass(r.status)}>{r.status}</span>
                                           </td>
+                                          <td className="py-2 px-3 text-center">
+                                            {(r.overtimeHours || 0) > 0 ? (
+                                              <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-blue-100 text-blue-700">
+                                                {r.overtimeHours} jam
+                                              </span>
+                                            ) : (
+                                              <span className="text-slate-300">-</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-3 text-right font-mono text-blue-600">
+                                            {(r.overtimeHours || 0) > 0
+                                              ? formatRp(((r.overtimeHours || 0) / 0.5) * (
+                                                  e.employeeType === 'Bulanan'
+                                                    ? (employees.find(x => x.id === e.id)?.overtimeRate || 0)
+                                                    : (getRateForDate(e.id, r.date).overtimeRate || 0)
+                                                ))
+                                              : <span className="text-slate-300">-</span>}
+                                          </td>
                                         </tr>
                                       ))}
                                     </tbody>
                                   </table>
+                                  </div>
                                 </div>
                               </td>
                             </tr>
@@ -889,9 +1103,28 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                       ))
                     )}
                   </tbody>
+                  {rekapEmployees.filter(e => e.employeeType === rekapType).length > 0 && (() => {
+                    const list = rekapEmployees.filter(e => e.employeeType === rekapType);
+                    const tGaji = list.reduce((s, e) => s + e.gajiHarian + e.gajiStandby + e.gajiAllowance, 0);
+                    const tOt = list.reduce((s, e) => s + e.gajiOvertime, 0);
+                    const tKasbon = list.reduce((s, e) => s + e.kasbon, 0);
+                    const tBersih = list.reduce((s, e) => s + e.totalBersih, 0);
+                    return (
+                      <tfoot>
+                        <tr className="bg-slate-50 border-t-2 border-slate-200 text-xs font-bold">
+                          <td className="py-3 px-4 text-slate-600" colSpan={6}>TOTAL KESELURUHAN ({list.length} karyawan)</td>
+                          <td className="py-3 px-4 text-right font-mono text-slate-800">{formatRp(tGaji)}</td>
+                          <td className="py-3 px-4 text-right font-mono text-blue-700">{formatRp(tOt)}</td>
+                          <td className="py-3 px-4 text-right font-mono text-rose-600">{tKasbon > 0 ? `- ${formatRp(tKasbon)}` : formatRp(0)}</td>
+                          <td className="py-3 px-4 text-right font-mono text-emerald-700">{formatRp(tBersih)}</td>
+                          <td className="py-3 px-4" />
+                        </tr>
+                      </tfoot>
+                    );
+                  })()}
                 </table>
               </div>
-              <span className="text-[9px] text-slate-400 font-medium block">*Rekap hanya menampilkan data yang sudah di-generate pada menu Absensi Harian/Bulanan, tidak membuat data baru.</span>
+              <span className="text-[9px] text-slate-400 font-medium block">*Rekap hanya menampilkan data yang sudah di-generate pada menu Absensi Harian/Bulanan, tidak membuat data baru. Karyawan HARIAN: gaji dihitung dari absensi (shift Pagi&Siang = gaji harian penuh, cuma Pagi atau Siang saja = 50%) + Standby + Allowance. Karyawan BULANAN: gaji pokok & allowance bersifat tetap per bulan, sedangkan Standby & Overtime tetap dihitung dari absensi. Kasbon diisi manual per periode dengan mengklik kolomnya.</span>
             </div>
           )}
         </Card>

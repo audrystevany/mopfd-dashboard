@@ -19,6 +19,8 @@ import {
 } from "docx";
 import { saveAs } from "file-saver";
 import { useAppContext } from "../store";
+import { useSocket } from "../context/SocketContext";
+import { api } from "../lib/api";
 
 interface PaklaringWidgetProps {
   role: Role;
@@ -115,8 +117,8 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   useEffect(() => {
     // Ambil data Paklaring asli dari backend. Kalau gagal (backend belum
     // jalan), fallback ke 2 contoh data di bawah biar tetap bisa dites.
-    fetch('/api/paklaring')
-      .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+    api.get('/api/paklaring')
+      .then((data) => data)
       .then((data: any[]) => {
         const mapped: Paklaring[] = data.map((p) => ({
           id: parseInt(p.suratId, 10),
@@ -595,6 +597,38 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   // Buka surat yang SUDAH tersimpan (dari tabel daftar) ke layar
   // editor+pratinjau yang sama dipakai buat bikin surat baru - jadi
   // Pratinjau, Download Word/PDF, dan Edit semuanya lewat satu layar ini.
+  // ---- Sinkronisasi realtime ----
+  const { socket } = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+    const petakan = (p: any): Paklaring => ({
+      id: parseInt(p.suratId, 10),
+      nomorSurat: p.nomorSurat, nama: p.nama, jabatan: p.jabatan, tanggal: p.tanggal,
+      nik: p.nik, namaPT: p.namaPT, kota: p.kota,
+      tanggalMulai: p.tanggalMulai, tanggalSelesai: p.tanggalSelesai,
+      namaTTD: p.namaTTD, jabatanTTD: p.jabatanTTD,
+      gelar: (p.gelar as "Mr" | "Ms" | "Mrs") || "Mr",
+    });
+    const onUbah = (raw: any) => {
+      const item = petakan(raw);
+      setPaklaring((prev) => {
+        const i = prev.findIndex((x) => x.id === item.id);
+        if (i >= 0) { const next = [...prev]; next[i] = item; return next; }
+        return [item, ...prev];
+      });
+    };
+    const onHapus = (pl: { id: string }) =>
+      setPaklaring((prev) => prev.filter((x) => String(x.id) !== String(pl.id)));
+    socket.on('paklaring:created', onUbah);
+    socket.on('paklaring:updated', onUbah);
+    socket.on('paklaring:deleted', onHapus);
+    return () => {
+      socket.off('paklaring:created', onUbah);
+      socket.off('paklaring:updated', onUbah);
+      socket.off('paklaring:deleted', onHapus);
+    };
+  }, [socket]);
+
   const handleDeletePaklaring = (item: Paklaring) => {
     if (!window.confirm(`Hapus surat Paklaring "${item.nomorSurat}" (${item.nama})? Tindakan ini tidak bisa dibatalkan.`)) return;
     setPaklaring((prev) => prev.filter((p) => p.id !== item.id));
@@ -603,8 +637,10 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
       setShowForm(false);
       setEditingId(null);
     }
-    fetch(`/api/paklaring/${item.id}`, { method: 'DELETE' }).catch(() => {
-      console.warn('Gagal hapus Paklaring di backend.');
+    api.delete(`/api/paklaring/${item.id}`).catch((err) => {
+      console.error('Gagal hapus Paklaring di backend:', err);
+      setPaklaring((prev) => [item, ...prev]);
+      alert(`Gagal menghapus dari database: ${err.message}\n\nData dikembalikan ke tampilan.`);
     });
   };
 
@@ -635,6 +671,7 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     }
 
     if (editingId !== null) {
+      const before = paklaring.find((p) => p.id === editingId);
       // Mode edit: update surat yang sudah ada, bukan bikin entri baru.
       setPaklaring((prev) =>
         prev.map((p) =>
@@ -656,24 +693,22 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
             : p
         )
       );
-      fetch(`/api/paklaring/${editingId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nomorSurat,
-          nama: selected.nama,
-          nik: selected.nik,
-          jabatan: selected.jabatan,
-          namaPT,
-          kota,
-          tanggalMulai,
-          tanggalSelesai,
-          namaTTD,
-          jabatanTTD,
-          gelar,
-        }),
-      }).catch(() => {
-        console.warn('Gagal update Paklaring ke backend.');
+      api.put(`/api/paklaring/${editingId}`, {
+        nomorSurat,
+        nama: selected.nama,
+        nik: selected.nik,
+        jabatan: selected.jabatan,
+        namaPT,
+        kota,
+        tanggalMulai,
+        tanggalSelesai,
+        namaTTD,
+        jabatanTTD,
+        gelar,
+      }).catch((err) => {
+        console.error('Gagal update Paklaring ke backend:', err);
+        if (before) setPaklaring((prev) => prev.map((p) => (p.id === editingId ? before : p)));
+        alert(`Gagal menyimpan perubahan ke database: ${err.message}`);
       });
       alert("Paklaring berhasil diperbarui.");
       setShowForm(false);
@@ -703,27 +738,24 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
 
     // Simpan ke backend beneran (bukan localhost:3001 yang lama - itu backend
     // yang nggak pernah ada. Sekarang nembak ke server yang sama, /api/paklaring).
-    fetch('/api/paklaring', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        suratId: String(newEntry.id),
-        nomorSurat: newEntry.nomorSurat,
-        nama: newEntry.nama,
-        nik: newEntry.nik,
-        jabatan: newEntry.jabatan,
-        tanggal: newEntry.tanggal,
-        namaPT: newEntry.namaPT,
-        kota: newEntry.kota,
-        tanggalMulai: newEntry.tanggalMulai,
-        tanggalSelesai: newEntry.tanggalSelesai,
-        namaTTD: newEntry.namaTTD,
-        jabatanTTD: newEntry.jabatanTTD,
-        gelar: newEntry.gelar,
-      }),
-    }).catch(() => {
-      // Backend belum jalan - tidak apa-apa, sudah tersimpan di draft lokal.
-      console.warn('Gagal simpan Paklaring baru ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
+    api.post('/api/paklaring', {
+      suratId: String(newEntry.id),
+      nomorSurat: newEntry.nomorSurat,
+      nama: newEntry.nama,
+      nik: newEntry.nik,
+      jabatan: newEntry.jabatan,
+      tanggal: newEntry.tanggal,
+      namaPT: newEntry.namaPT,
+      kota: newEntry.kota,
+      tanggalMulai: newEntry.tanggalMulai,
+      tanggalSelesai: newEntry.tanggalSelesai,
+      namaTTD: newEntry.namaTTD,
+      jabatanTTD: newEntry.jabatanTTD,
+      gelar: newEntry.gelar,
+    }).catch((err) => {
+      console.error('Gagal simpan Paklaring baru ke backend:', err);
+      setPaklaring((prev) => prev.filter((p) => p.id !== newEntry.id));
+      alert(`Gagal menyimpan ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
     });
 
     alert("Paklaring berhasil disimpan ke draft.");

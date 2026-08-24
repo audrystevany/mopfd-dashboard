@@ -5,15 +5,16 @@ import {
 } from 'recharts';
 import { Wallet, TrendingUp, Receipt, Pencil, Check } from 'lucide-react';
 import { Card, CardTitle } from './Card';
-import { FeeCalculatorWidget } from './FeeCalculatorWidget';
-import { InvoiceWidget } from './InvoiceWidget';
+import { ProjectInvoiceListWidget } from './Projectinvoicelistwidget';
+import { CurrencyInput } from './CurrencyInput';
 import { useAppContext } from '../store';
+import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role } from '../types';
 import { generateMonthlyBudgetTrend } from '../lib/budgetChart';
 
 // ============================================================================
-// Finance Project - gabungan Invoice, Realisasi Proyeksi & Management Fee (5%),
+// Finance Project - ringkasan anggaran & realisasi per proyek.
 // plus grafik Budget vs Realisasi (line chart bulanan) yang konek ke data yang
 // sama persis dipakai di Dashboard Eksekutif (Proyeksi Anggaran & Realisasi
 // Payroll) - satu sumber data (projectBudgets di context), bukan dua angka
@@ -47,8 +48,16 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
     setEditValue(String(getBudget(p)));
   };
   const saveEdit = (p: string) => {
-    setBudgets((prev) => ({ ...prev, [p]: parseInt(editValue) || 0 }));
+    const newBudget = parseInt(editValue) || 0;
+    setBudgets((prev) => ({ ...prev, [p]: newBudget }));
     setEditingProject(null);
+    api.post('/api/project-meta', {
+      projectName: p,
+      budget: newBudget,
+    }).catch((err) => {
+      console.error('Gagal simpan Budget ke backend:', err);
+      alert(`Gagal menyimpan Budget ke database: ${err.message}\n\nCoba ulangi lagi.`);
+    });
   };
 
   // Data lengkap semua proyek - dipakai buat summary card & tabel (nggak ikut filter dropdown)
@@ -105,7 +114,7 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
     <div className="space-y-6">
       <div>
         <h1 className="text-lg font-bold text-slate-800">Finance Project</h1>
-        <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Invoice, Realisasi Proyeksi & Management Fee - Konek Semua Proyek</span>
+        <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Anggaran, Realisasi & Rekap Invoice</span>
       </div>
 
       {/* Summary cards */}
@@ -138,7 +147,6 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
           <div>
             <CardTitle className="mb-0">Grafik Budget vs Realisasi Proyeksi</CardTitle>
-            <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Tren 12 Bulan - Klik pensil di tabel bawah untuk ubah target budget</span>
           </div>
           <select
             value={selectedChartProject}
@@ -170,11 +178,6 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
             </ResponsiveContainer>
           </div>
         )}
-        <p className="text-[10px] text-slate-400 mt-2">
-          {selectedChartProject === 'Semua Proyek'
-            ? '*Garis di atas = tren Budget vs Realisasi gabungan semua proyek. Lihat perbandingan per proyek di grid mini-chart bawah ini.'
-            : `*Menampilkan tren khusus ${selectedChartProject}.`}
-        </p>
 
         {/* Small multiples per proyek - biar bisa bandingin antar proyek tanpa bikin
             satu grafik gede jadi ramai/numpuk. Cuma muncul pas mode "Semua Proyek". */}
@@ -244,11 +247,10 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
                   <td className="py-2.5 px-3 font-bold text-slate-800">{d.project}</td>
                   <td className="py-2.5 px-3 text-right font-mono">
                     {editingProject === d.project ? (
-                      <input
-                        type="number"
+                      <CurrencyInput
                         autoFocus
                         value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
+                        onChange={setEditValue}
                         onKeyDown={(e) => e.key === 'Enter' && saveEdit(d.project)}
                         className="w-32 bg-white border border-slate-200 rounded px-2 py-1 text-right text-xs font-bold"
                       />
@@ -283,16 +285,14 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
         </div>
       </Card>
 
-      {/* Realisasi Proyeksi & Management Fee 5% - kalkulator per-proyek (sudah ada, dipakai ulang) */}
-      <FeeCalculatorWidget role={role} />
-
-      {/* Invoice */}
+      {/* Rekap Invoice - READ ONLY. Datanya sama persis dengan "Pelacakan
+          Invoice Klien"; di sini cuma buat lihat ringkasannya. Nambah/ubah/
+          hapus invoice tetap dilakukan di tab Pelacakan Invoice Klien. */}
       <Card>
         <div className="mb-4">
-          <CardTitle className="mb-0">Invoice</CardTitle>
-          <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Pelacakan Invoice Klien</span>
+          <CardTitle className="mb-0">Rekap Invoice</CardTitle>
         </div>
-        <InvoiceWidget role={role} />
+        <ProjectInvoiceListWidget role={role} />
       </Card>
     </div>
   );

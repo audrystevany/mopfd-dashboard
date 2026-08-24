@@ -27,11 +27,15 @@ export function RbacWidget({
 }: RbacWidgetProps) {
   const roles: Role[] = [
     'Super Admin',
-    'C-Level / Direksi',
+    'Admin',
     'HR & Payroll Mgr',
     'Project Manager',
     'Manpower / Staff'
   ];
+
+  // Label yang ditampilkan ke user - nilai Role internal tetap 'Super Admin'
+  // (dipakai di banyak pengecekan RBAC), cuma tampilannya yang diubah.
+  const getRoleLabel = (r: Role): string => r;
 
   return (
     <Card className="col-span-1 md:col-span-3">
@@ -75,7 +79,7 @@ export function RbacWidget({
                     currentRole === r && "bg-blue-50/50 text-blue-600"
                   )}
                 >
-                  <span className="block truncate">{r}</span>
+                  <span className="block truncate">{getRoleLabel(r)}</span>
                   {currentRole === r && (
                     <span className="text-[8px] bg-blue-100 text-blue-700 font-bold px-1 py-0.5 rounded uppercase mt-0.5 inline-block">
                       Active
@@ -104,18 +108,26 @@ export function RbacWidget({
                         currentRole === r && "bg-blue-50/20"
                       )}
                     >
-                      <label className="inline-flex items-center justify-center cursor-pointer select-none">
+                      {/* Toggle dibikin dari elemen biasa (bukan trik pseudo-element
+                          `after:`) supaya posisi bulatannya nggak gampang meleset
+                          dan nggak nabrak label di sebelahnya. */}
+                      <label className="inline-flex items-center justify-center cursor-pointer select-none gap-2">
                         <input
                           type="checkbox"
                           checked={allowed}
                           onChange={() => onToggleAccess(r, item.id)}
                           className="sr-only peer"
                         />
-                        <div className={cn(
-                          "w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600 relative",
+                        <span className={cn(
+                          "relative inline-block w-9 h-5 rounded-full shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-blue-400",
                           allowed ? "bg-blue-600" : "bg-slate-200"
-                        )}></div>
-                        <span className="ml-2 text-[10px] font-mono min-w-[20px] text-slate-500">
+                        )}>
+                          <span className={cn(
+                            "absolute top-0.5 h-4 w-4 rounded-full bg-white border border-slate-300 shadow-sm transition-all",
+                            allowed ? "left-4.5" : "left-0.5"
+                          )} />
+                        </span>
+                        <span className="text-[10px] font-mono w-6 text-left text-slate-500 shrink-0">
                           {allowed ? 'R/W' : 'NO'}
                         </span>
                       </label>

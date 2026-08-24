@@ -15,8 +15,10 @@ import {
   mockRecruitment, mockSalary, mockManpower
 } from '../data';
 import { useAppContext } from '../store';
+import { useSocket } from '../context/SocketContext';
 import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
+import { api } from '../lib/api';
 import { ProjectRecruitment, DEFAULT_PROJECT_RECRUITMENT } from './constants';
 
 export function RecruitmentWidget({ 
@@ -39,8 +41,8 @@ export function RecruitmentWidget({
   const [recruitmentList, setRecruitmentList] = useState<ProjectRecruitment[]>(DEFAULT_PROJECT_RECRUITMENT);
 
   useEffect(() => {
-    fetch('/api/recruitment')
-      .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+    api.get('/api/recruitment')
+      .then((data) => data)
       .then((data: any[]) => {
         const mapped: ProjectRecruitment[] = data.map((r) => ({
           id: r.reqId,
@@ -102,8 +104,37 @@ export function RecruitmentWidget({
   const availableProjects = [...refProjects, 'Kustom...'];
   const availableRoles = [...refRoles, 'Kustom...'];
 
+  // ---- Sinkronisasi realtime ----
+  const { socket } = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+    const petakan = (r: any): ProjectRecruitment => ({
+      id: r.reqId, project: r.project, role: r.role, target: r.target,
+      fulfilled: r.fulfilled, status: r.status, priority: r.priority,
+      requestedDate: r.requestedDate,
+    });
+    const onUbah = (raw: any) => {
+      const item = petakan(raw);
+      setRecruitmentList((prev) => {
+        const i = prev.findIndex((x) => x.id === item.id);
+        if (i >= 0) { const next = [...prev]; next[i] = item; return next; }
+        return [item, ...prev];
+      });
+    };
+    const onHapus = (p: { id: string }) => setRecruitmentList((prev) => prev.filter((x) => x.id !== p.id));
+    socket.on('recruitment:created', onUbah);
+    socket.on('recruitment:updated', onUbah);
+    socket.on('recruitment:deleted', onHapus);
+    return () => {
+      socket.off('recruitment:created', onUbah);
+      socket.off('recruitment:updated', onUbah);
+      socket.off('recruitment:deleted', onHapus);
+    };
+  }, [socket]);
+
   // Handle instan fulfill (+1)
   const handleInstantFulfill = (reqId: string) => {
+    const before = recruitmentList.find(r => r.id === reqId);
     let updatedReq: ProjectRecruitment | null = null;
     setRecruitmentList(prev => prev.map(req => {
       if (req.id === reqId) {
@@ -115,11 +146,11 @@ export function RecruitmentWidget({
       return req;
     }));
     if (updatedReq) {
-      fetch(`/api/recruitment/${reqId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fulfilled: (updatedReq as ProjectRecruitment).fulfilled, status: (updatedReq as ProjectRecruitment).status }),
-      }).catch(() => console.warn('Gagal update fulfillment Rekrutmen ke backend.'));
+      api.put(`/api/recruitment/${reqId}`, { fulfilled: (updatedReq as ProjectRecruitment).fulfilled, status: (updatedReq as ProjectRecruitment).status }).catch((err) => {
+        console.error('Gagal update fulfillment Rekrutmen ke backend:', err);
+        if (before) setRecruitmentList((prev) => prev.map((r) => (r.id === reqId ? before : r)));
+        alert(`Gagal menyimpan perubahan ke database: ${err.message}`);
+      });
     }
     const item = recruitmentList.find(r => r.id === reqId);
     if (item) {
@@ -145,7 +176,7 @@ export function RecruitmentWidget({
       name: candidateName.trim(),
       role: hiringReq.role,
       project: hiringReq.project,
-      status: 'Hadir',
+      status: 'Tidak Hadir',
       overtimeHours: 0,
       basicSalary: candidateSalary,
       allowance: candidateAllowance,
@@ -155,6 +186,7 @@ export function RecruitmentWidget({
     setManpowerList(prev => [...prev, newMan]);
 
     // 2. Increment fulfillment in recruitmentList
+    const beforeReq = recruitmentList.find(r => r.id === hiringReq.id);
     let updatedReq: ProjectRecruitment | null = null;
     setRecruitmentList(prev => prev.map(req => {
       if (req.id === hiringReq.id) {
@@ -166,29 +198,29 @@ export function RecruitmentWidget({
       return req;
     }));
     if (updatedReq) {
-      fetch(`/api/recruitment/${hiringReq.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fulfilled: (updatedReq as ProjectRecruitment).fulfilled, status: (updatedReq as ProjectRecruitment).status }),
-      }).catch(() => console.warn('Gagal update fulfillment Rekrutmen ke backend.'));
+      api.put(`/api/recruitment/${hiringReq.id}`, { fulfilled: (updatedReq as ProjectRecruitment).fulfilled, status: (updatedReq as ProjectRecruitment).status }).catch((err) => {
+        console.error('Gagal update fulfillment Rekrutmen ke backend:', err);
+        if (beforeReq) setRecruitmentList((prev) => prev.map((r) => (r.id === hiringReq.id ? beforeReq : r)));
+        alert(`Gagal menyimpan perubahan fulfillment ke database: ${err.message}`);
+      });
     }
 
     // Sync manpower baru ke backend juga
-    fetch('/api/manpower', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        employeeId: newMan.id,
-        name: newMan.name,
-        role: newMan.role,
-        project: newMan.project,
-        status: newMan.status,
-        overtimeHours: newMan.overtimeHours,
-        basicSalary: newMan.basicSalary || 0,
-        allowance: newMan.allowance || 0,
-        overtimeRate: newMan.overtimeRate || 0,
-      }),
-    }).catch(() => console.warn('Gagal simpan manpower hasil hire ke backend.'));
+    api.post('/api/manpower', {
+      employeeId: newMan.id,
+      name: newMan.name,
+      role: newMan.role,
+      project: newMan.project,
+      status: newMan.status,
+      overtimeHours: newMan.overtimeHours,
+      basicSalary: newMan.basicSalary || 0,
+      allowance: newMan.allowance || 0,
+      overtimeRate: newMan.overtimeRate || 0,
+    }).catch((err) => {
+      console.error('Gagal simpan manpower hasil hire ke backend:', err);
+      setManpowerList((prev) => prev.filter((m) => m.id !== newMan.id));
+      alert(`Gagal menyimpan karyawan hasil hire ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
+    });
 
     triggerNotification(`Karyawan baru "${candidateName.trim()}" (${hiringReq.role}) berhasil ditambahkan ke database & dipekerjakan pada ${hiringReq.project}!`);
     
@@ -229,20 +261,20 @@ export function RecruitmentWidget({
     setRecruitmentList(prev => [newReq, ...prev]);
     triggerNotification(`Permintaan rekrutmen ${newTarget}x ${finalRole} untuk ${finalProject} berhasil diajukan!`);
 
-    fetch('/api/recruitment', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        reqId: newReq.id,
-        project: newReq.project,
-        role: newReq.role,
-        target: newReq.target,
-        fulfilled: newReq.fulfilled,
-        status: newReq.status,
-        priority: newReq.priority,
-        requestedDate: newReq.requestedDate,
-      }),
-    }).catch(() => console.warn('Gagal simpan permintaan Rekrutmen baru ke backend.'));
+    api.post('/api/recruitment', {
+      reqId: newReq.id,
+      project: newReq.project,
+      role: newReq.role,
+      target: newReq.target,
+      fulfilled: newReq.fulfilled,
+      status: newReq.status,
+      priority: newReq.priority,
+      requestedDate: newReq.requestedDate,
+    }).catch((err) => {
+      console.error('Gagal simpan permintaan Rekrutmen baru ke backend:', err);
+      setRecruitmentList((prev) => prev.filter((r) => r.id !== newReq.id));
+      alert(`Gagal menyimpan permintaan rekrutmen ke database: ${err.message}\n\nData TIDAK tersimpan.`);
+    });
 
     // Reset fields
     setCustomProject('');
@@ -254,8 +286,13 @@ export function RecruitmentWidget({
   // Handle deleting a request
   const handleDeleteRequest = (id: string) => {
     if (confirm('Apakah Anda yakin ingin menghapus permintaan rekrutmen ini?')) {
+      const before = recruitmentList.find(r => r.id === id);
       setRecruitmentList(prev => prev.filter(req => req.id !== id));
-      fetch(`/api/recruitment/${id}`, { method: 'DELETE' }).catch(() => console.warn('Gagal hapus Rekrutmen di backend.'));
+      api.delete(`/api/recruitment/${id}`).catch((err) => {
+        console.error('Gagal hapus Rekrutmen di backend:', err);
+        if (before) setRecruitmentList((prev) => [before, ...prev]);
+        alert(`Gagal menghapus dari database: ${err.message}\n\nData dikembalikan ke tampilan.`);
+      });
       triggerNotification('Permintaan rekrutmen berhasil dihapus.');
     }
   };
@@ -797,7 +834,7 @@ export function RecruitmentWidget({
       {/* Hiring Candidate Modal Dialog */}
       {hiringReq && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-150 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto border border-slate-150 shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50 rounded-t-2xl">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
