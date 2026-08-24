@@ -25,7 +25,7 @@ router.post(
   upsertAttendance
 );
 router.delete(
-  "/:date/:employeeId",
+  "/:date/:employeeId/:project",
   authenticateToken,
   requireRole(["Super Admin", "Admin"]),
   deleteAttendance

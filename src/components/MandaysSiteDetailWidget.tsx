@@ -233,17 +233,30 @@ export function MandaysSiteDetailWidget({
 }) {
   const { manpowerList, employees, setEmployees, setManpowerList, setSalaryHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, setEmployeeDetailTarget } = useAppContext();
 
-  const roster: RosterPerson[] = useMemo(
-    () => manpowerList.filter((m) => m.project === projectName).map((m) => ({
-      id: m.id,
-      name: m.name,
-      role: m.role,
-      // Kedua tipe karyawan (SPK Harian & PKWT) ikut masuk ke roster proyek ini,
-      // bukan cuma yang Harian - tinggal dilabelin biar kebaca di tabel.
-      employeeTypeLabel: m.employeeType === 'Harian' ? 'SPK Harian' : 'PKWT',
-    })),
-    [manpowerList, projectName]
-  );
+  const roster: RosterPerson[] = useMemo(() => {
+    // FIX: sebelumnya roster (dan headcount) diambil dari manpowerList.project,
+    // tapi Manpower.project cuma NYIMPEN SATU proyek per karyawan (kolom
+    // tunggal). Sekarang karyawan boleh aktif di lebih dari satu proyek
+    // sekaligus, jadi sumber kebenaran keanggotaan proyek harus dari
+    // projectHistory (ProjectPlacementEntry) yang isActive=true untuk proyek
+    // ini - itu yang mendukung banyak baris per karyawan. Makanya sebelumnya
+    // headcount suka kebaca 0/1 padahal ada 2 orang: orang kedua "kalah"
+    // karena Manpower.project-nya ke-overwrite jadi proyek lain waktu dia
+    // ditambahin ke proyek itu juga.
+    const activeIds = new Set(
+      projectHistory.filter((p) => p.project === projectName && p.isActive).map((p) => p.manpowerId)
+    );
+    return manpowerList
+      .filter((m) => activeIds.has(m.id))
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        // Kedua tipe karyawan (SPK Harian & PKWT) ikut masuk ke roster proyek ini,
+        // bukan cuma yang Harian - tinggal dilabelin biar kebaca di tabel.
+        employeeTypeLabel: m.employeeType === 'Harian' ? 'SPK Harian' : 'PKWT',
+      }));
+  }, [manpowerList, projectHistory, projectName]);
 
   const pool = useMemo(
     () => buildPoolFromRealAttendance(roster, attendanceHistory, projectName),
@@ -268,15 +281,24 @@ export function MandaysSiteDetailWidget({
   // lagi di sini - diambil langsung dari master Employee (Database Karyawan).
 
   // Karyawan yang bisa ditambahkan ke proyek ini = SEMUA karyawan, KECUALI
-  // yang memang sudah ada di proyek ini. Yang sedang bertugas di proyek lain
-  // tetap boleh dipilih - dianggap PINDAH proyek, dan penempatan lamanya
-  // otomatis ditutup saat disimpan.
+  // yang penempatan aktifnya SUDAH ada di proyek ini juga. Yang lagi aktif
+  // di proyek LAIN tetap boleh dipilih - dia akan MEGANG proyek ini SEKALIGUS
+  // proyek lain itu (bukan pindah, penempatan lamanya tetap aktif).
+  const activeProjectsByEmployee = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    projectHistory.filter((p) => p.isActive).forEach((p) => {
+      const list = map.get(p.manpowerId) || [];
+      list.push(p.project);
+      map.set(p.manpowerId, list);
+    });
+    return map;
+  }, [projectHistory]);
   const unassignedEmployees = employees.filter(
-    (e) => !manpowerList.some((m) => m.id === e.id && m.project === projectName)
+    (e) => !(activeProjectsByEmployee.get(e.id) || []).includes(projectName)
   );
 
-  // Untuk penanda di dropdown: sedang di proyek mana orang ini sekarang
-  const proyekSaatIni = (id: string) => manpowerList.find((m) => m.id === id)?.project || '';
+  // Untuk penanda di dropdown: proyek apa aja yang lagi dipegang orang ini sekarang
+  const proyekSaatIni = (id: string) => (activeProjectsByEmployee.get(id) || []).join(', ');
   const filteredUnassigned = unassignedEmployees.filter((e) =>
     e.fullName.toLowerCase().includes(addSearch.toLowerCase()) || e.nik.includes(addSearch)
   );
@@ -356,32 +378,46 @@ export function MandaysSiteDetailWidget({
       basicSalary: emp.basicSalary || 0,
       overtimeRate: emp.overtimeRate || 0,
     };
-    setManpowerList((prev) => [newManpower, ...prev]);
-    setEmployees((prev) => prev.map((e) => (e.id === emp.id ? { ...e, role: addRole, project: projectName } : e)));
 
-    // Ini yang KELEWAT sebelumnya - data Manpower cuma kesimpen di tampilan,
-    // nggak pernah dikirim ke backend. Makanya "Jumlah Manpower" balik ke 0
-    // tiap kali halaman di-refresh, padahal Riwayat Gaji/Penempatan/Jabatan-nya
-    // udah kesimpen duluan.
-    api.post('/api/manpower', {
-      employeeId: newManpower.id,
-      name: newManpower.name,
-      role: newManpower.role,
-      project: newManpower.project,
-      employeeType: newManpower.employeeType || null,
-      status: newManpower.status,
-      shift: newManpower.shift || null,
-      overtimeHours: newManpower.overtimeHours,
-      dailyRate: newManpower.dailyRate || 0,
-      standbyRate: newManpower.standbyRate || 0,
-      basicSalary: newManpower.basicSalary || 0,
-      allowance: newManpower.allowance || 0,
-      overtimeRate: newManpower.overtimeRate || 0,
-    }).catch((err) => {
-      console.error('Gagal simpan manpower baru ke backend:', err);
-      setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
-      alert(`GAGAL menyimpan karyawan ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
-    });
+    // Manpower.employeeId itu UNIK di database, jadi tabel Manpower cuma bisa
+    // nyimpen SATU baris "status kerja hari ini" (attendance/rate context)
+    // per karyawan - bukan berarti dia cuma boleh aktif di satu proyek.
+    // Keanggotaan proyek (bisa lebih dari satu, simultan) sumber kebenarannya
+    // ada di projectHistory/ProjectPlacementEntry di bawah, BUKAN di sini.
+    // Kalau baris Manpower-nya belum ada sama sekali, baru kita CREATE
+    // (supaya dia muncul di absensi/payroll). Kalau udah ada (karena dia
+    // udah aktif di proyek lain), JANGAN di-overwrite/pindahin - biarin apa
+    // adanya, cukup tambahin penempatan proyek baru di bagian bawah.
+    const existingManpower = manpowerList.find((m) => m.id === emp.id);
+
+    if (!existingManpower) {
+      setManpowerList((prev) => [newManpower, ...prev]);
+      setEmployees((prev) => prev.map((e) => (e.id === emp.id ? { ...e, role: addRole, project: projectName } : e)));
+
+      // Ini yang KELEWAT sebelumnya - data Manpower cuma kesimpen di tampilan,
+      // nggak pernah dikirim ke backend. Makanya "Jumlah Manpower" balik ke 0
+      // tiap kali halaman di-refresh, padahal Riwayat Gaji/Penempatan/Jabatan-nya
+      // udah kesimpen duluan.
+      api.post('/api/manpower', {
+        employeeId: newManpower.id,
+        name: newManpower.name,
+        role: newManpower.role,
+        project: newManpower.project,
+        employeeType: newManpower.employeeType || null,
+        status: newManpower.status,
+        shift: newManpower.shift || null,
+        overtimeHours: newManpower.overtimeHours,
+        dailyRate: newManpower.dailyRate || 0,
+        standbyRate: newManpower.standbyRate || 0,
+        basicSalary: newManpower.basicSalary || 0,
+        allowance: newManpower.allowance || 0,
+        overtimeRate: newManpower.overtimeRate || 0,
+      }).catch((err) => {
+        console.error('Gagal simpan manpower baru ke backend:', err);
+        setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
+        alert(`GAGAL menyimpan karyawan ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
+      });
+    }
 
     if (emp.employeeType === 'Bulanan' && newManpower.basicSalary) {
       const genesis: SalaryHistoryEntry = {
@@ -398,32 +434,23 @@ export function MandaysSiteDetailWidget({
       setSalaryHistory((prev) => [genesis, ...prev]);
     }
 
-    // Genesis Riwayat Penempatan Proyek - supaya kalau nanti karyawan ini dipindah
-    // proyek lagi, site pertama dia kerja (proyek ini) tetap tercatat di riwayat.
-    // Guard: cuma bikin kalau BELUM ada entri aktif buat kombinasi karyawan+proyek
-    // ini, biar nggak numpuk duplikat kalau ditambahin berkali-kali buat orang yang sama.
+    // Genesis Riwayat Penempatan Proyek - ini SUMBER KEBENARAN keanggotaan
+    // proyek karyawan (dipakai buat roster & headcount per proyek). Guard:
+    // cuma bikin kalau BELUM ada entri aktif buat kombinasi karyawan+proyek
+    // ini, biar nggak numpuk duplikat kalau ditambahin berkali-kali buat
+    // orang yang sama.
+    //
+    // CATATAN: sebelumnya di sini penempatan aktif karyawan di proyek LAIN
+    // otomatis DITUTUP tiap kali dia ditambah ke proyek baru (dianggap
+    // "pindah"). Itu SENGAJA DIHAPUS - sekarang satu karyawan boleh aktif di
+    // lebih dari satu proyek sekaligus (megang beberapa proyek), jadi
+    // menambahkan ke proyek baru TIDAK BOLEH menutup penempatannya di
+    // proyek-proyek lain.
     const alreadyActivePlacement = projectHistory.some(
       (p) => p.manpowerId === emp.id && p.project === projectName && p.isActive
     );
     const placementEntryId = `PLC-${emp.id}-${Date.now()}`;
     if (!alreadyActivePlacement) {
-      // Kalau orang ini kebetulan masih punya penempatan aktif di proyek LAIN,
-      // tutup dulu itu (dianggap "pindah") - biar dia nggak nyangkut aktif di
-      // dua proyek sekaligus dan muncul di Tim & Penugasan proyek yang salah.
-      const otherActivePlacements = projectHistory.filter(
-        (p) => p.manpowerId === emp.id && p.project !== projectName && p.isActive
-      );
-      if (otherActivePlacements.length > 0) {
-        const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-        setProjectHistory((prev) => prev.map((p) =>
-          otherActivePlacements.some((o) => o.id === p.id) ? { ...p, isActive: false, dateEnd: yesterday } : p
-        ));
-        otherActivePlacements.forEach((p) => {
-          api.put(`/api/project-placements/${p.id}`, { isActive: false, dateEnd: yesterday }).catch((err) => {
-            console.error('Gagal tutup penempatan lama di proyek lain:', err);
-          });
-        });
-      }
       setProjectHistory((prev) => [
         {
           id: placementEntryId,

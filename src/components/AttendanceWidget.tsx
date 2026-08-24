@@ -217,14 +217,39 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // nggak perlu tambah/hapus karyawan manual lagi - tinggal atur status per orang.
   // Roster JUGA difilter sesuai periode penugasan masing-masing karyawan, biar
   // nama karyawan yang belum mulai/udah selesai penugasannya nggak nongol.
+  //
+  // FIX: dulu roster-nya difilter pakai `m.project === selectedProject`, padahal
+  // Manpower.project cuma nyimpen SATU proyek per karyawan. Karyawan yang megang
+  // 2+ proyek sekaligus jadi CUMA nongol di absensi salah satu proyeknya aja
+  // (proyek yang kebetulan tersimpan di kolom itu), ilang dari absensi proyek
+  // yang lain. Sekarang keanggotaan proyek ditentukan dari projectHistory
+  // (ProjectPlacementEntry, bisa banyak baris per karyawan) - bukan dari
+  // manpowerList.project.
+  const projectMemberIds = React.useMemo(() => {
+    if (!selectedProject) return new Set<string>();
+    const withHistory = new Set(projectHistory.filter((p) => p.project === selectedProject).map((p) => p.manpowerId));
+    // Fallback buat data lama (sebelum fitur Riwayat Penempatan ada): karyawan
+    // yang manpower.project-nya = proyek ini TAPI belum pernah punya baris
+    // projectHistory sama sekali, tetap dianggap anggota proyek ini.
+    manpowerList.forEach((m) => {
+      if (m.project === selectedProject && !projectHistory.some((p) => p.manpowerId === m.id)) {
+        withHistory.add(m.id);
+      }
+    });
+    return withHistory;
+  }, [projectHistory, manpowerList, selectedProject]);
+
   const currentRecords = (selectedDate && selectedProject && viewMode !== 'rekap')
     ? manpowerList
-        .filter(m => m.project === selectedProject && getEmployeeType(m) === activeEmployeeType && isActiveInProjectOnDate(m.id, selectedProject, selectedDate))
+        .filter(m => projectMemberIds.has(m.id) && getEmployeeType(m) === activeEmployeeType && isActiveInProjectOnDate(m.id, selectedProject, selectedDate))
         .map(m => {
-          const override = currentData?.records.find(r => r.id === m.id);
+          // Match by id DAN project - satu karyawan yang megang 2 proyek bisa
+          // punya 2 record beda di tanggal yang sama (satu per proyek).
+          const override = currentData?.records.find(r => r.id === m.id && r.project === selectedProject);
           if (override) return override;
           return {
             ...m,
+            project: selectedProject,
             status: 'Tidak Hadir' as const,
             shift: undefined,
             overtimeHours: 0,
@@ -278,9 +303,11 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setHistory(prev => {
       const idx = prev.findIndex(h => h.date === selectedDate);
       if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id);
+        // Match id DAN project - orang yang sama bisa punya record lain di
+        // proyek lain pada tanggal yang sama, jangan sampai ketimpa.
+        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
         const records = exists
-          ? prev[idx].records.map(m => m.id === id ? { ...m, ...patch } : m)
+          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, ...patch } : m)
           : [...prev[idx].records, { ...person, ...patch }];
         const next = [...prev];
         next[idx] = { ...next[idx], records };
@@ -299,9 +326,9 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setHistory(prev => {
       const idx = prev.findIndex(h => h.date === selectedDate);
       if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id);
+        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
         const records = exists
-          ? prev[idx].records.map(m => m.id === id ? { ...m, shift: nextShift } : m)
+          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, shift: nextShift } : m)
           : [...prev[idx].records, { ...person, shift: nextShift }];
         const next = [...prev];
         next[idx] = { ...next[idx], records };
@@ -320,9 +347,9 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setHistory(prev => {
       const idx = prev.findIndex(h => h.date === selectedDate);
       if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id);
+        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
         const records = exists
-          ? prev[idx].records.map(m => m.id === id ? { ...m, overtimeHours: hours } : m)
+          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, overtimeHours: hours } : m)
           : [...prev[idx].records, { ...person, overtimeHours: hours }];
         const next = [...prev];
         next[idx] = { ...next[idx], records };
@@ -345,9 +372,9 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setHistory(prev => {
       const idx = prev.findIndex(h => h.date === selectedDate);
       if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id);
+        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
         const records = exists
-          ? prev[idx].records.map(m => m.id === id ? { ...m, ...patch } : m)
+          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, ...patch } : m)
           : [...prev[idx].records, { ...person, ...patch }];
         const next = [...prev];
         next[idx] = { ...next[idx], records };
@@ -372,7 +399,14 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   const total = currentRecords.length;
   const chartData = Object.entries(absensiCounts).map(([status, count]) => ({ status, count }));
 
-  const availableProjects = Array.from(new Set(manpowerList.map(m => m.project)));
+  // Gabungan proyek dari manpowerList (proyek utama tiap karyawan) DAN
+  // projectHistory (semua proyek yang pernah/sedang dipegang, termasuk yang
+  // ke-2/ke-3 dst per karyawan) - biar proyek yang cuma jadi "penempatan
+  // tambahan" seseorang tetap muncul di daftar proyek Absensi.
+  const availableProjects = Array.from(new Set([
+    ...manpowerList.map(m => m.project),
+    ...projectHistory.map(p => p.project),
+  ]));
 
   // Ringkasan per tanggal dalam periode terpilih, untuk tab Harian/Bulanan.
   // Selalu tampilkan semua tanggal dalam periode (walau masih 0 karyawan) - admin bisa masuk ke
@@ -593,7 +627,12 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
               </thead>
               <tbody className="text-xs font-medium divide-y divide-slate-100">
                 {availableProjects.map(p => {
-                  const count = manpowerList.filter(m => m.project === p).length;
+                  // Sama kayak fix headcount di Modul Proyek - hitung dari
+                  // penempatan aktif (projectHistory), bukan manpowerList.project,
+                  // supaya karyawan yang megang proyek ini SEKALIGUS proyek lain
+                  // tetap kehitung di sini.
+                  const count = new Set(projectHistory.filter(ph => ph.project === p && ph.isActive).map(ph => ph.manpowerId)).size
+                    || manpowerList.filter(m => m.project === p).length;
                   return (
                     <tr key={p} className="hover:bg-slate-50/50 transition-colors">
                       <td className="py-3 px-4 font-bold text-slate-800">{p}</td>

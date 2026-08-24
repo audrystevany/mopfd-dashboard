@@ -31,15 +31,28 @@ export async function getManpower(req: Request, res: Response) {
 
 export async function createManpower(req: Request, res: Response) {
   try {
-    const data = req.body;
-
     const manpower = await prisma.manpower.create({
-      data,
+      data: saring(req.body),
     });
 
     broadcastChange("manpower", "created", manpower, req);
     res.status(201).json(manpower);
-  } catch (err) {
+  } catch (err: any) {
+    // P2002 = pelanggaran unique constraint. Manpower.employeeId itu @unique,
+    // artinya satu karyawan cuma boleh punya SATU baris Manpower aktif -
+    // kalau frontend nyoba nambahin karyawan yang employeeId-nya udah ada
+    // (misal: dia lagi ditugaskan di proyek lain terus dicoba "ditambah" lagi
+    // ke proyek baru lewat create, bukan update/pindah), Prisma nolak di sini.
+    // Sebelumnya ini ketutup jadi 500 generik "Database error" yang nggak
+    // jelas sumbernya - sekarang dibedain biar frontend tahu ini soal
+    // duplikat, bukan error database beneran.
+    if (err?.code === 'P2002') {
+      res.status(409).json({
+        error: "Karyawan ini sudah punya data Manpower (sudah ditugaskan di proyek lain). Gunakan update/pindah proyek, bukan tambah baru.",
+        alreadyExists: true,
+      });
+      return;
+    }
     console.error(err);
     res.status(500).json({
       error: "Database error",

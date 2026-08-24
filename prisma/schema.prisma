@@ -95,7 +95,7 @@ model AttendanceRecord {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  @@unique([date, employeeId])
+  @@unique([date, employeeId, project])
 }
 
 model WarningLetter {

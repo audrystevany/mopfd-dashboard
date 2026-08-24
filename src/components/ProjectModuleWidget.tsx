@@ -429,9 +429,16 @@ export function ProjectModuleWidget({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {availableProjects.map((proj) => {
-                  const headcount = proj === 'Semua' 
-                    ? manpowerList.length 
-                    : manpowerList.filter(m => m.project === proj).length;
+                  // FIX: dulu headcount diambil dari manpowerList.project (kolom
+                  // tunggal per karyawan), jadi kalau seseorang aktif di 2+ proyek
+                  // sekaligus, dia cuma "kehitung" di SATU proyek dan proyek lain
+                  // yang dia pegang jadi kebaca kurang (0/1 padahal harusnya lebih).
+                  // Sekarang dihitung dari projectHistory (ProjectPlacementEntry)
+                  // yang isActive=true - itu sumber kebenaran keanggotaan proyek,
+                  // dan mendukung satu karyawan aktif di banyak proyek.
+                  const headcount = proj === 'Semua'
+                    ? manpowerList.length
+                    : new Set(projectHistory.filter(p => p.project === proj && p.isActive).map(p => p.manpowerId)).size;
 
                   return (
                     <tr 
@@ -630,7 +637,11 @@ export function ProjectModuleWidget({
           <div className="px-6 py-4 border-b border-slate-100 bg-white">
             {(() => {
               const meta = getProjectMeta(selectedProject as string);
-              const headcount = manpowerList.filter((m) => m.project === selectedProject).length;
+              // Sama kayak fix di list proyek - hitung dari projectHistory
+              // (penempatan aktif), bukan manpowerList.project.
+              const headcount = new Set(
+                projectHistory.filter((p) => p.project === selectedProject && p.isActive).map((p) => p.manpowerId)
+              ).size;
               return (
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
                   <div>

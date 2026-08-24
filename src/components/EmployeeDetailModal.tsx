@@ -77,8 +77,12 @@ export function EmployeeDetailModal() {
   const getPlacementHistory = (emp: Employee) =>
     projectHistory.filter((p) => p.manpowerId === emp.id).sort((a, b) => b.dateStart.localeCompare(a.dateStart));
 
-  const getActivePlacement = (emp: Employee) =>
-    projectHistory.find((p) => p.manpowerId === emp.id && p.isActive) || null;
+  // FIX: sebelumnya cuma ngambil SATU placement aktif (`.find`), padahal
+  // sekarang satu karyawan boleh aktif di lebih dari satu proyek sekaligus -
+  // jadi ini harus ngambil SEMUA placement yang isActive, bukan cuma yang
+  // pertama ketemu.
+  const getActivePlacements = (emp: Employee) =>
+    projectHistory.filter((p) => p.manpowerId === emp.id && p.isActive).sort((a, b) => a.dateStart.localeCompare(b.dateStart));
 
   const getLastPreviousWorkDate = (emp: Employee) => {
     const closed = getPlacementHistory(emp).filter((p) => !p.isActive && p.dateEnd);
@@ -108,7 +112,7 @@ export function EmployeeDetailModal() {
   };
 
   const activeStatus = getActiveStatus(detailEmployee);
-  const activePlacement = getActivePlacement(detailEmployee);
+  const activePlacements = getActivePlacements(detailEmployee);
   const lastPrev = getLastPreviousWorkDate(detailEmployee);
   const activeRole = getActiveRole(detailEmployee);
   const ftw = getLatestFitToWork(detailEmployee);
@@ -282,9 +286,21 @@ export function EmployeeDetailModal() {
             <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Penempatan Proyek</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
               <div className="bg-blue-50 border border-blue-100 rounded-lg p-3">
-                <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">Proyek Aktif Saat Ini</span>
-                <span className="text-sm font-bold text-blue-800">{activePlacement?.project || detailEmployee.project || '-'}</span>
-                {activePlacement && <span className="text-[10px] text-blue-500 block mt-0.5">Sejak {activePlacement.dateStart}</span>}
+                <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">
+                  Proyek Aktif Saat Ini {activePlacements.length > 1 && `(${activePlacements.length} proyek)`}
+                </span>
+                {activePlacements.length === 0 ? (
+                  <span className="text-sm font-bold text-blue-800">{detailEmployee.project || '-'}</span>
+                ) : (
+                  <div className="space-y-1 mt-1">
+                    {activePlacements.map((p) => (
+                      <div key={p.id} className="flex items-baseline gap-1.5">
+                        <span className="text-sm font-bold text-blue-800">{p.project}</span>
+                        <span className="text-[10px] text-blue-500">sejak {p.dateStart}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
                 <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">Tanggal Terakhir Kerja (Proyek Sebelumnya)</span>

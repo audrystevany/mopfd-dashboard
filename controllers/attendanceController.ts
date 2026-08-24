@@ -14,22 +14,23 @@ export async function getAttendance(req: Request, res: Response) {
   }
 }
 
-// Upsert: kalau record buat (date, employeeId) itu udah ada -> update, kalau
-// belum -> bikin baru. Ini sengaja SATU endpoint aja, soalnya di frontend
-// pola pemakaiannya emang selalu "cek ada apa nggak, terus set nilainya",
-// jadi upsert paling pas.
+// Upsert: kalau record buat (date, employeeId, project) itu udah ada -> update,
+// kalau belum -> bikin baru. SATU employeeId + SATU tanggal sekarang BISA
+// punya lebih dari satu baris kalau karyawan itu megang lebih dari satu
+// proyek sekaligus - makanya kuncinya include project juga (dulu cuma
+// date+employeeId, jadi absensi di proyek ke-2 bakal numpuk/nimpa punya
+// proyek pertama).
 export async function upsertAttendance(req: Request, res: Response) {
   try {
     const { date, employeeId, name, role, project, employeeType, status, shift, overtimeHours, allowanceGiven, dailyRate, standbyRate, overtimeRate } = req.body;
 
     const record = await prisma.attendanceRecord.upsert({
       where: {
-        date_employeeId: { date, employeeId },
+        date_employeeId_project: { date, employeeId, project },
       },
       update: {
         name,
         role,
-        project,
         employeeType,
         status,
         shift,
@@ -68,14 +69,15 @@ export async function upsertAttendance(req: Request, res: Response) {
 
 export async function deleteAttendance(req: Request, res: Response) {
   try {
-    const { date, employeeId } = req.params;
+    const { date, employeeId, project } = req.params;
     await prisma.attendanceRecord.delete({
       where: {
-        date_employeeId: { date, employeeId },
+        date_employeeId_project: { date, employeeId, project },
       },
     });
 
-    broadcastChange("attendance", "deleted", { date, employeeId }, req);
+    broadcastChange("attendance", "deleted", { date, employeeId, project }, req);
+    broadcastChange("attendance", "deleted", { date, employeeId, project }, req);
     res.json({
       success: true,
     });
