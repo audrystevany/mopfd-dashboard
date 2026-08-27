@@ -677,9 +677,19 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     }).catch((err) => console.error('Gagal simpan Riwayat Jabatan genesis ke backend:', err));
   };
 
+  // Cuma hapus baris Manpower (data payroll aktif) - data pribadi karyawan
+  // di Database Karyawan TETAP ada, sengaja nggak ikut kehapus. Wajib beneran
+  // dihapus dari DATABASE juga (bukan cuma dari tampilan) - kalau nggak,
+  // baris lama ini bakal muncul lagi begitu halaman di-refresh atau koneksi
+  // realtime nyambung ulang, karena fetch manpower berikutnya bakal narik
+  // dia balik dari database.
   const handleDelete = (id: string, name: string) => {
     if (confirm(`Hapus data GAJI ${name} dari payroll? (Data pribadi di Database Karyawan tidak akan terhapus)`)) {
       setManpowerList(prev => prev.filter(m => m.id !== id));
+      api.delete(`/api/manpower/${id}`).catch((err) => {
+        console.error('Gagal hapus data payroll di backend:', err);
+        triggerNotification(`Gagal menghapus data payroll ${name} dari database - coba lagi.`, "error");
+      });
       triggerNotification(`Data payroll ${name} telah dihapus. Karyawan masih ada di Database Karyawan.`);
     }
   };

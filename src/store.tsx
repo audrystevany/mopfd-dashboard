@@ -10,78 +10,9 @@ export type DailyAttendance = {
   records: Manpower[];
 };
 
-export const mockWarningLetters: WarningLetter[] = [
-  {
-    id: 'SP-042/HRD-OP/VI/2026',
-    manpowerId: 'MP-001',
-    manpowerName: 'Ahmad Subarjo',
-    project: 'Project Site Alpha',
-    role: 'Teknisi Lapangan',
-    type: 'SP 1',
-    dateIssued: '2026-06-15',
-    reason: 'Terlambat memasuki lokasi proyek tanpa pemberitahuan tertulis sebanyak 3 kali berturut-turut.',
-    status: 'Aktif',
-    notes: 'Karyawan diwajibkan memperbaiki absensi dan melaporkan diri ke koordinator site.',
-    authorizedBy: 'Diana Putiri (HR Manager)'
-  },
-  {
-    id: 'SP-039/HRD-OP/V/2026',
-    manpowerId: 'MP-006',
-    manpowerName: 'Farhan Azis',
-    project: 'Project Site Beta',
-    role: 'Teknisi Lapangan',
-    type: 'SP 2',
-    dateIssued: '2026-05-20',
-    reason: 'Meninggalkan shift malam (mangkir) tanpa pendelegasian atau izin resmi dari supervisor site.',
-    status: 'Aktif',
-    notes: 'Peringatan keras kedua. Pengulangan pelanggaran berikutnya akan berakibat pada SP 3 / Pemutusan hubungan kerja.',
-    authorizedBy: 'Diana Putiri (HR Manager)'
-  },
-  {
-    id: 'SP-022/HRD-OP/XII/2025',
-    manpowerId: 'MP-002',
-    manpowerName: 'Bambang Tri',
-    project: 'Project Site Alpha',
-    role: 'Teknisi Lapangan',
-    type: 'SP 1',
-    dateIssued: '2025-12-10',
-    reason: 'Pelanggaran ringan kepatuhan K3 (tidak menggunakan pelindung kepala / helm safety di area aktif).',
-    status: 'Selesai',
-    notes: 'Karyawan telah diberi pengarahan safety. Masa aktif peringatan (6 bulan) telah berakhir.',
-    authorizedBy: 'Diana Putiri (HR Manager)'
-  }
-];
+export const mockWarningLetters: WarningLetter[] = [];
 
-const mockEmployees: Employee[] = [
-  {
-    id: "EMP-001",
-    nik: "3174012345678901",
-    fullName: "Ahmad Subarjo",
-    birthDate: "1998-01-10",
-    phone: "08123456789",
-    email: "ahmad@gmail.com",
-
-    role: "Teknisi Lapangan",
-    project: "Project Site Alpha",
-
-    basicSalary: 5000000,
-    overtimeRate: 30000,
-  },
-  {
-    id: "EMP-002",
-    nik: "3174012345678902",
-    fullName: "Bambang Tri",
-    birthDate: "1997-05-12",
-    phone: "081298765432",
-    email: "bambang@gmail.com",
-
-    role: "Supervisor",
-    project: "Project Site Beta",
-
-    basicSalary: 6500000,
-    overtimeRate: 35000,
-  },
-];
+const mockEmployees: Employee[] = [];
 
 // Riwayat Gaji genesis: 1 record aktif per manpower yang sudah punya basicSalary,
 // jadi Riwayat Gaji tidak kosong dari awal untuk data yang sudah ada.
@@ -392,6 +323,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           id: s.entryId,
           manpowerId: s.employeeId,
           amount: s.amount,
+          standbyRate: s.standbyRate || 0,
+          overtimeRate: s.overtimeRate || 0,
+          allowance: s.allowance || 0,
           effectiveFrom: s.effectiveFrom,
           effectiveTo: s.effectiveTo || null,
           isActive: s.isActive,
@@ -647,7 +581,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     // ---- Salary History ----
     const onSalaryHistoryChange = (s: any) => {
-      const mapped: SalaryHistoryEntry = { id: s.entryId, manpowerId: s.employeeId, amount: s.amount, effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, isActive: s.isActive, reason: s.reason || undefined, changedBy: s.changedBy, changedAt: s.changedAt };
+      const mapped: SalaryHistoryEntry = { id: s.entryId, manpowerId: s.employeeId, amount: s.amount, standbyRate: s.standbyRate || 0, overtimeRate: s.overtimeRate || 0, allowance: s.allowance || 0, effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, isActive: s.isActive, reason: s.reason || undefined, changedBy: s.changedBy, changedAt: s.changedAt };
       setSalaryHistory((prev) => upsertBy(prev, mapped, (x) => x.id));
     };
     const onSalaryHistoryDeleted = (p: { id: string }) => setSalaryHistory((prev) => removeBy(prev, p.id, (x) => x.id));

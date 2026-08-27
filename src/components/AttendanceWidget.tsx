@@ -166,7 +166,7 @@ function PeriodNavigator({ period, onChange }: { period: PayrollPeriod; onChange
 }
 
 export function AttendanceWidget({ role, detailed = false }: { role: Role; detailed?: boolean }) {
-  const { manpowerList, attendanceHistory: history, setAttendanceHistory: setHistory, warningLetters, projectHistory, employees, rateHistory, setEmployeeDetailTarget } = useAppContext();
+  const { manpowerList, attendanceHistory: history, setAttendanceHistory: setHistory, warningLetters, projectHistory, employees, rateHistory, salaryHistory, setEmployeeDetailTarget } = useAppContext();
   const todayStr = toDateStr(new Date());
 
   React.useEffect(() => {
@@ -239,23 +239,34 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     return withHistory;
   }, [projectHistory, manpowerList, selectedProject]);
 
+  // Roster gabungan (anggota aktif proyek + data yang udah tersimpan) buat
+  // SATU tanggal tertentu - dipakai baik di "Kelola Absensi" (currentRecords)
+  // MAUPUN di ringkasan per-tanggal (periodDatesSummary), biar "Total
+  // Karyawan" selalu keitung dari SELURUH anggota proyek hari itu (bukan cuma
+  // yang kebetulan udah punya baris absensi tersimpan). Yang belum pernah
+  // diisi otomatis dianggap "Tidak Hadir" (default), bukan nggak kehitung
+  // sama sekali.
+  const getRosterForDate = (date: string): Manpower[] => {
+    if (!selectedProject) return [];
+    const dayData = history.find(h => h.date === date);
+    return manpowerList
+      .filter(m => projectMemberIds.has(m.id) && getEmployeeType(m) === activeEmployeeType && isActiveInProjectOnDate(m.id, selectedProject, date))
+      .map(m => {
+        const override = dayData?.records.find(r => r.id === m.id && r.project === selectedProject);
+        if (override) return override;
+        return {
+          ...m,
+          project: selectedProject,
+          status: 'Tidak Hadir' as const,
+          shift: undefined,
+          overtimeHours: 0,
+          allowanceGiven: false,
+        };
+      });
+  };
+
   const currentRecords = (selectedDate && selectedProject && viewMode !== 'rekap')
-    ? manpowerList
-        .filter(m => projectMemberIds.has(m.id) && getEmployeeType(m) === activeEmployeeType && isActiveInProjectOnDate(m.id, selectedProject, selectedDate))
-        .map(m => {
-          // Match by id DAN project - satu karyawan yang megang 2 proyek bisa
-          // punya 2 record beda di tanggal yang sama (satu per proyek).
-          const override = currentData?.records.find(r => r.id === m.id && r.project === selectedProject);
-          if (override) return override;
-          return {
-            ...m,
-            project: selectedProject,
-            status: 'Tidak Hadir' as const,
-            shift: undefined,
-            overtimeHours: 0,
-            allowanceGiven: false,
-          };
-        })
+    ? getRosterForDate(selectedDate)
     : (currentData?.records || []).filter(m => {
         if (!selectedProject) return true;
         if (m.project !== selectedProject) return false;
@@ -271,8 +282,14 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // tadinya cuma "virtual" dari roster), otomatis dibuatkan sekalian pas statusnya diubah.
   // Kirim satu record absensi (upsert) ke backend - dipanggil abis local
   // state di-update, biar tampilan tetap responsif nggak nunggu network dulu.
+  // Kirim absensi ke backend. Return promise-nya biar pemanggil bisa nunggu
+  // beneran sukses/gagal - SEBELUMNYA gagal cuma di-console.warn (nggak
+  // kelihatan sama sekali di UI), jadi status/overtime/dll bisa keliatan
+  // "berhasil diubah" padahal nggak pernah kesimpen ke database - dan ilang
+  // lagi begitu aplikasi ditutup/dibuka ulang. Sekarang tiap handler di
+  // bawah nunggu hasil promise ini dan kasih tau ADMIN kalau gagal.
   const syncAttendanceToBackend = (date: string, person: Manpower) => {
-    api.post('/api/attendance', {
+    return api.post('/api/attendance', {
         date,
         employeeId: person.id,
         name: person.name,
@@ -283,9 +300,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         shift: person.shift || null,
         overtimeHours: person.overtimeHours || 0,
         allowanceGiven: !!person.allowanceGiven,
-      }).catch(() => {
-      console.warn('Gagal simpan absensi ke backend - data cuma ada di tampilan ini, hilang kalau di-refresh.');
-    });
+      });
   };
 
   const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
@@ -315,8 +330,12 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
-    syncAttendanceToBackend(selectedDate, { ...person, ...patch });
-    triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`);
+    syncAttendanceToBackend(selectedDate, { ...person, ...patch })
+      .then(() => triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`))
+      .catch((err) => {
+        console.error('Gagal simpan absensi (status) ke backend:', err);
+        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
+      });
   };
 
   const handleShiftChange = (id: string, nextShift: 'Pagi' | 'Siang' | 'Pagi & Siang') => {
@@ -336,8 +355,12 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, shift: nextShift }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
-    syncAttendanceToBackend(selectedDate, { ...person, shift: nextShift });
-    triggerNotification(`Shift berhasil diubah menjadi ${nextShift}`);
+    syncAttendanceToBackend(selectedDate, { ...person, shift: nextShift })
+      .then(() => triggerNotification(`Shift berhasil diubah menjadi ${nextShift}`))
+      .catch((err) => {
+        console.error('Gagal simpan absensi (shift) ke backend:', err);
+        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
+      });
   };
 
   const handleOvertimeChange = (id: string, hours: number) => {
@@ -357,8 +380,12 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, overtimeHours: hours }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
-    syncAttendanceToBackend(selectedDate, { ...person, overtimeHours: hours });
-    triggerNotification(`Overtime berhasil diubah menjadi ${hours} jam`);
+    syncAttendanceToBackend(selectedDate, { ...person, overtimeHours: hours })
+      .then(() => triggerNotification(`Overtime berhasil diubah menjadi ${hours} jam`))
+      .catch((err) => {
+        console.error('Gagal simpan absensi (overtime) ke backend:', err);
+        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
+      });
   };
 
   // Toggle Allowance "diberikan" buat tanggal & orang ini aja - dijumlahkan
@@ -382,7 +409,11 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
       }
       return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
     });
-    syncAttendanceToBackend(selectedDate, { ...person, ...patch });
+    syncAttendanceToBackend(selectedDate, { ...person, ...patch })
+      .catch((err) => {
+        console.error('Gagal simpan absensi (allowance) ke backend:', err);
+        triggerNotification(`GAGAL simpan Allowance ke database: ${err.message}. Coba ubah lagi.`, 'error');
+      });
   };
 
   // Filtering untuk halaman Kelola Absensi
@@ -411,9 +442,16 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // Ringkasan per tanggal dalam periode terpilih, untuk tab Harian/Bulanan.
   // Selalu tampilkan semua tanggal dalam periode (walau masih 0 karyawan) - admin bisa masuk ke
   // "Kelola Absensi" tanggal manapun untuk menambahkan karyawan pada tanggal itu.
+  //
+  // FIX: "Total Karyawan" dulu cuma ngitung baris yang UDAH KESIMPEN di
+  // absensi tanggal itu (h?.records) - jadi kalau admin belum sempat klik
+  // status siapa pun di hari itu, orangnya kehitung 0 padahal dia anggota
+  // aktif proyek ini hari itu. Sekarang pakai roster gabungan yang sama
+  // kayak "Kelola Absensi" (getRosterForDate) - semua anggota proyek hari
+  // itu SELALU kehitung di Total, terlepas dari status Hadir/Tidak
+  // Hadir/dll-nya (itu bedanya cuma di kolom status, bukan di Total).
   const periodDatesSummary = selectedProject ? period.dates.map(date => {
-    const h = history.find(x => x.date === date);
-    const recs = (h?.records || []).filter(r => r.project === selectedProject && getEmployeeType(r) === activeEmployeeType);
+    const recs = getRosterForDate(date);
     const hadir = recs.filter(r => r.status === 'Hadir').length;
     const standby = recs.filter(r => r.status === 'Standby').length;
     const cuti = recs.filter(r => r.status === 'Cuti').length;
@@ -462,6 +500,24 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     };
   };
 
+  // Sama kayak getRateForDate di atas, tapi buat karyawan BULANAN - dibaca
+  // dari Riwayat Gaji (salaryHistory), bukan rate master Employee yang LIVE.
+  // Ini yang bikin rekap bulan lama nggak ikut berubah kalau gaji
+  // pokok/standby/overtime/allowance karyawan Bulanan diedit belakangan.
+  const getSalaryRateForDate = (employeeId: string, date: string) => {
+    const entry = salaryHistory.find(
+      s => s.manpowerId === employeeId && s.effectiveFrom <= date && (s.effectiveTo === null || s.effectiveTo >= date)
+    );
+    if (entry) return { basicSalary: entry.amount, standbyRate: entry.standbyRate || 0, overtimeRate: entry.overtimeRate || 0, allowance: entry.allowance || 0 };
+    const emp = employees.find(x => x.id === employeeId);
+    return {
+      basicSalary: emp?.basicSalary || 0,
+      standbyRate: emp?.standbyRate || 0,
+      overtimeRate: emp?.overtimeRate || 0,
+      allowance: emp?.allowance || 0,
+    };
+  };
+
   const rekapEmployees = (() => {
     if (!selectedProject) return [];
     const map = new Map<string, {
@@ -498,19 +554,24 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         // Allowance cuma kalau ditandai di absensi hari itu. Rate diambil
         // sesuai TANGGAL-nya (dari Riwayat Rate), bukan rate master sekarang.
         let gajiHarian = 0, gajiStandby = 0, gajiOvertime = 0, gajiAllowance = 0;
-        const emp = employees.find(x => x.id === e.id);
 
         if (e.employeeType === 'Bulanan') {
           // Karyawan BULANAN: gaji pokok & allowance sifatnya tetap per bulan,
           // nggak dihitung per hari hadir. Jadi ditampilkan apa adanya sebagai
           // hak bulan berjalan. Yang tetap dihitung per kejadian cuma Standby
-          // & Overtime, karena itu memang tergantung absensi.
-          gajiHarian = emp?.basicSalary || 0;
-          gajiAllowance = emp?.allowance || 0;
+          // & Overtime, karena itu memang tergantung absensi. Rate-nya diambil
+          // dari Riwayat Gaji sesuai TANGGAL-nya (bukan rate master sekarang),
+          // sama kayak karyawan Harian - biar rekap bulan lama nggak ikut
+          // berubah kalau gaji/rate-nya diedit belakangan.
+          const periodEndDate = period.dates[period.dates.length - 1] || sortedRecords[sortedRecords.length - 1]?.date || toDateStr(new Date());
+          const salRate = getSalaryRateForDate(e.id, periodEndDate);
+          gajiHarian = salRate.basicSalary;
+          gajiAllowance = salRate.allowance;
           sortedRecords.forEach(r => {
-            if (r.status === 'Standby') gajiStandby += emp?.standbyRate || 0;
+            const rate = getSalaryRateForDate(e.id, r.date);
+            if (r.status === 'Standby') gajiStandby += rate.standbyRate;
             if ((r.status === 'Hadir' || r.status === 'Standby') && (r.overtimeHours || 0) > 0) {
-              gajiOvertime += ((r.overtimeHours || 0) / 0.5) * (emp?.overtimeRate || 0);
+              gajiOvertime += ((r.overtimeHours || 0) / 0.5) * rate.overtimeRate;
             }
           });
         } else {
@@ -1124,7 +1185,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                             {(r.overtimeHours || 0) > 0
                                               ? formatRp(((r.overtimeHours || 0) / 0.5) * (
                                                   e.employeeType === 'Bulanan'
-                                                    ? (employees.find(x => x.id === e.id)?.overtimeRate || 0)
+                                                    ? getSalaryRateForDate(e.id, r.date).overtimeRate
                                                     : (getRateForDate(e.id, r.date).overtimeRate || 0)
                                                 ))
                                               : <span className="text-slate-300">-</span>}

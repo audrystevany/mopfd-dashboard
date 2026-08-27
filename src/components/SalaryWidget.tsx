@@ -56,13 +56,17 @@ export function SalaryWidget({ role }: { role: Role }) {
 
   // Gaji Bulanan yang berlaku PADA bulan tertentu - ambil dari Riwayat Gaji
   // (bukan cuma basicSalary master live), biar sesuai kondisi bulan itu.
-  const getBulananSalaryForMonth = (employeeId: string, monthStr: string): number => {
+  // Sekarang juga mencakup Standby/Overtime/Allowance per periode, bukan
+  // cuma gaji pokok - biar rekap bulan lama nggak ikut berubah kalau
+  // rate-rate itu diedit belakangan.
+  const getBulananRateForMonth = (employeeId: string, monthStr: string) => {
     const monthEnd = `${monthStr}-31`; // string compare aman karena format YYYY-MM-DD konsisten
     const entry = salaryHistory
       .filter((s) => s.manpowerId === employeeId && s.effectiveFrom <= monthEnd && (!s.effectiveTo || s.effectiveTo >= `${monthStr}-01`))
       .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
-    if (entry) return entry.amount;
-    return getEmployee(employeeId)?.basicSalary || 0;
+    if (entry) return { amount: entry.amount, standbyRate: entry.standbyRate || 0, overtimeRate: entry.overtimeRate || 0, allowance: entry.allowance || 0 };
+    const emp = getEmployee(employeeId);
+    return { amount: emp?.basicSalary || 0, standbyRate: emp?.standbyRate || 0, overtimeRate: emp?.overtimeRate || 0, allowance: emp?.allowance || 0 };
   };
 
   // ------------------------------------------------------------------
@@ -79,7 +83,7 @@ export function SalaryWidget({ role }: { role: Role }) {
     // sekali per orang (bukan per hari - gaji bulanan flat per bulan).
     const bulananIds = new Set(manpowerList.filter((m) => m.employeeType === 'Bulanan').map((m) => m.id));
     bulananIds.forEach((id) => {
-      gajiPokokBulanan += getBulananSalaryForMonth(id, selectedMonth);
+      gajiPokokBulanan += getBulananRateForMonth(id, selectedMonth).amount;
     });
 
     // Harian & Overtime (semua tipe): scan tiap hari absensi dalam bulan yang
@@ -102,9 +106,11 @@ export function SalaryWidget({ role }: { role: Role }) {
               realisasiOvertime += (rec.overtimeHours / 0.5) * (rate.overtimeRate || 0);
             }
           } else {
-            // Bulanan: overtime pakai rate flat (jam x rate), bukan per 0.5 jam
+            // Bulanan: overtime pakai rate flat (jam x rate), bukan per 0.5 jam.
+            // Rate diambil dari Riwayat Gaji bulan itu (bukan master live).
             if ((rec.overtimeHours || 0) > 0) {
-              realisasiOvertime += rec.overtimeHours * (emp.overtimeRate || 0);
+              const salRate = getBulananRateForMonth(rec.id, selectedMonth);
+              realisasiOvertime += rec.overtimeHours * salRate.overtimeRate;
             }
           }
         });

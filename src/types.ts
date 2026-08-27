@@ -130,6 +130,9 @@ export interface SalaryHistoryEntry {
   id: string;
   manpowerId: string;
   amount: number;
+  standbyRate?: number;
+  overtimeRate?: number;
+  allowance?: number;
   effectiveFrom: string;       // YYYY-MM-DD
   effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
   isActive: boolean;
