@@ -198,6 +198,14 @@ model SalaryHistoryEntry {
   entryId       String   @unique // ID yang dipakai di frontend
   employeeId    String   // merujuk ke Manpower.employeeId
   amount        Float
+  // Karyawan Bulanan juga punya Standby/Overtime/Allowance yang nominalnya
+  // bisa beda-beda per periode - dulu cuma "amount" (gaji pokok) yang
+  // ke-track per periode, tiga field ini dulu selalu ambil rate LIVE dari
+  // master Employee (jadi rekap bulan lama ikut berubah kalau rate sekarang
+  // diedit). Sekarang ikut disimpan per periode di sini juga.
+  standbyRate   Float    @default(0)
+  overtimeRate  Float    @default(0)
+  allowance     Float    @default(0)
   effectiveFrom String   // "YYYY-MM-DD"
   effectiveTo   String?  // null = masih aktif
   isActive      Boolean  @default(true)
