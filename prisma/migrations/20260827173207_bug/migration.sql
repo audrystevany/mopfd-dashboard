@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "AttendanceRecord" ALTER COLUMN "overtimeHours" SET DEFAULT 0,
+ALTER COLUMN "overtimeHours" SET DATA TYPE DOUBLE PRECISION;
+
+-- AlterTable
+ALTER TABLE "Manpower" ALTER COLUMN "overtimeHours" SET DEFAULT 0,
+ALTER COLUMN "overtimeHours" SET DATA TYPE DOUBLE PRECISION;
