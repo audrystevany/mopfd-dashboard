@@ -64,8 +64,21 @@ export function SalaryWidget({ role }: { role: Role }) {
     const entry = salaryHistory
       .filter((s) => s.manpowerId === employeeId && s.effectiveFrom <= monthEnd && (!s.effectiveTo || s.effectiveTo >= `${monthStr}-01`))
       .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
-    if (entry) return { amount: entry.amount, standbyRate: entry.standbyRate || 0, overtimeRate: entry.overtimeRate || 0, allowance: entry.allowance || 0 };
     const emp = getEmployee(employeeId);
+    if (entry) {
+      // Baris Riwayat Gaji LAMA (dibuat sebelum standbyRate/overtimeRate/
+      // allowance ada di tabel ini) nyimpen ketiganya sebagai 0 default -
+      // padahal master Employee udah keisi. Kalau ketiganya kebetulan 0
+      // BARENGAN, anggap baris lama yang belum kesentuh, pakai punya master
+      // buat 3 field itu (amount/gaji pokok tetap dari histori).
+      const legacyUnset = entry.standbyRate === 0 && entry.overtimeRate === 0 && entry.allowance === 0;
+      return {
+        amount: entry.amount,
+        standbyRate: legacyUnset ? (emp?.standbyRate || 0) : (entry.standbyRate || 0),
+        overtimeRate: legacyUnset ? (emp?.overtimeRate || 0) : (entry.overtimeRate || 0),
+        allowance: legacyUnset ? (emp?.allowance || 0) : (entry.allowance || 0),
+      };
+    }
     return { amount: emp?.basicSalary || 0, standbyRate: emp?.standbyRate || 0, overtimeRate: emp?.overtimeRate || 0, allowance: emp?.allowance || 0 };
   };
 
@@ -77,17 +90,21 @@ export function SalaryWidget({ role }: { role: Role }) {
     let gajiPokokBulanan = 0;
     let gajiPokokHarian = 0;
     let realisasiOvertime = 0;
+    let totalAllowance = 0;
     let totalKehadiranHarian = 0;
 
     // Bulanan: gaji pokok dari Riwayat Gaji yang berlaku bulan itu, dihitung
-    // sekali per orang (bukan per hari - gaji bulanan flat per bulan).
+    // sekali per orang (flat per bulan). Allowance-nya SENDIRI dihitung di
+    // bawah per hari absensi (sama kayak Harian) - bukan flat lagi.
     const bulananIds = new Set(manpowerList.filter((m) => m.employeeType === 'Bulanan').map((m) => m.id));
     bulananIds.forEach((id) => {
       gajiPokokBulanan += getBulananRateForMonth(id, selectedMonth).amount;
     });
 
-    // Harian & Overtime (semua tipe): scan tiap hari absensi dalam bulan yang
-    // dipilih, di SEMUA proyek/site.
+    // Harian & Overtime & Allowance (semua tipe): scan tiap hari absensi
+    // dalam bulan yang dipilih, di SEMUA proyek/site. Allowance Bulanan
+    // maupun Harian SAMA-SAMA cuma dihitung di hari yang ditandai
+    // "diberikan" di absensi - bukan flat per bulan.
     attendanceHistory
       .filter((day) => day.date.startsWith(selectedMonth))
       .forEach((day) => {
@@ -105,21 +122,27 @@ export function SalaryWidget({ role }: { role: Role }) {
               // Rate Overtime Harian = per 0.5 jam
               realisasiOvertime += (rec.overtimeHours / 0.5) * (rate.overtimeRate || 0);
             }
+            if (rec.allowanceGiven) {
+              totalAllowance += rate.allowance || 0;
+            }
           } else {
             // Bulanan: overtime pakai rate flat (jam x rate), bukan per 0.5 jam.
             // Rate diambil dari Riwayat Gaji bulan itu (bukan master live).
+            const salRate = getBulananRateForMonth(rec.id, selectedMonth);
             if ((rec.overtimeHours || 0) > 0) {
-              const salRate = getBulananRateForMonth(rec.id, selectedMonth);
               realisasiOvertime += rec.overtimeHours * salRate.overtimeRate;
+            }
+            if (rec.allowanceGiven) {
+              totalAllowance += salRate.allowance || 0;
             }
           }
         });
       });
 
     const totalGajiPokok = gajiPokokBulanan + gajiPokokHarian;
-    const totalAlokasiPayroll = totalGajiPokok + realisasiOvertime;
+    const totalAlokasiPayroll = totalGajiPokok + realisasiOvertime + totalAllowance;
 
-    return { gajiPokokBulanan, gajiPokokHarian, totalGajiPokok, realisasiOvertime, totalAlokasiPayroll, totalKehadiranHarian, bulananCount: bulananIds.size };
+    return { gajiPokokBulanan, gajiPokokHarian, totalGajiPokok, realisasiOvertime, totalAllowance, totalAlokasiPayroll, totalKehadiranHarian, bulananCount: bulananIds.size };
   }, [selectedMonth, manpowerList, employees, attendanceHistory, salaryHistory, rateHistory]);
 
   const totalEmployees = manpowerList.length;
@@ -161,7 +184,7 @@ export function SalaryWidget({ role }: { role: Role }) {
       </div>
 
       {/* Dynamic Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-slate-50 border border-slate-200/80 p-4 rounded-xl shadow-xs">
           <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Manpower</span>
           <span className="text-lg font-bold text-slate-800 block mt-1">{totalEmployees} Karyawan</span>
@@ -177,10 +200,15 @@ export function SalaryWidget({ role }: { role: Role }) {
           <span className="text-lg font-mono font-bold text-blue-600 block mt-1">Rp {monthlyRecap.realisasiOvertime.toLocaleString('id-ID')}</span>
           <span className="text-[9px] text-slate-500 block mt-1">Rekap dari absensi bulan ini</span>
         </div>
+        <div className="bg-slate-50 border border-slate-200/80 p-4 rounded-xl shadow-xs">
+          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Allowance</span>
+          <span className="text-lg font-mono font-bold text-amber-600 block mt-1">Rp {monthlyRecap.totalAllowance.toLocaleString('id-ID')}</span>
+          <span className="text-[9px] text-slate-500 block mt-1">Bulanan flat/bulan + Harian yang ditandai "diberikan"</span>
+        </div>
         <div className="bg-blue-50/40 border border-blue-100 p-4 rounded-xl shadow-xs">
           <span className="text-[10px] text-blue-500 font-bold uppercase tracking-wider block">Total Alokasi Payroll</span>
           <span className="text-lg font-mono font-bold text-blue-700 block mt-1">Rp {monthlyRecap.totalAlokasiPayroll.toLocaleString('id-ID')}</span>
-          <span className="text-[9px] text-blue-600 font-medium block mt-1">Gaji Pokok + Overtime, bulan terpilih</span>
+          <span className="text-[9px] text-blue-600 font-medium block mt-1">Gaji Pokok + Overtime + Allowance, bulan terpilih</span>
         </div>
       </div>
 

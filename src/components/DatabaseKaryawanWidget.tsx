@@ -969,7 +969,7 @@ export default function DatabaseKaryawanWidget({
                       const shown = form.employeeType === "Bulanan"
                         ? [
                             ["Gaji Pokok / Bulan", activePeriode ? activePeriode.amount : form.basicSalary],
-                            ["Allowance / Bulan", activePeriode ? activePeriode.allowance : form.allowance],
+                            ["Allowance / Hari", activePeriode ? activePeriode.allowance : form.allowance],
                             ["Rate Standby / Hari", activePeriode ? activePeriode.standbyRate : form.standbyRate],
                             ["Rate Overtime / 0.5 Jam", activePeriode ? activePeriode.overtimeRate : form.overtimeRate],
                           ]
@@ -999,7 +999,7 @@ export default function DatabaseKaryawanWidget({
                             <CurrencyInput placeholder="0" className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium text-slate-700" value={form.basicSalary} onChange={(v) => setForm({ ...form, basicSalary: v })} />
                           </div>
                           <div>
-                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Allowance / Bulan</label>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Allowance / Hari</label>
                             <CurrencyInput placeholder="0" className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium text-slate-700" value={form.allowance} onChange={(v) => setForm({ ...form, allowance: v })} />
                           </div>
                           <div>

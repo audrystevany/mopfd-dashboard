@@ -239,7 +239,7 @@ export function EmployeeDetailModal() {
 
               <div className="grid grid-cols-3 gap-2 mb-3">
                 <div className="bg-amber-50 border border-amber-100 rounded-lg p-3">
-                  <span className="text-[9px] font-bold text-amber-600 uppercase tracking-wider block">Allowance / Bulan</span>
+                  <span className="text-[9px] font-bold text-amber-600 uppercase tracking-wider block">Allowance / Hari</span>
                   <span className="text-xs font-bold text-amber-800">Rp {(detailEmployee.allowance || 0).toLocaleString('id-ID')}</span>
                 </div>
                 <div className="bg-purple-50 border border-purple-100 rounded-lg p-3">
