@@ -183,12 +183,21 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [addSearch, setAddSearch] = useState('');
   const [addEmployeeId, setAddEmployeeId] = useState('');
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
   const [addRole, setAddRole] = useState(refRoles[0] || '');
   const [addProject, setAddProject] = useState(refProjects[0] || '');
   // Rate (Gaji Harian/Standby/Overtime/Allowance/Gaji Pokok) TIDAK diinput manual
   // lagi di sini - diambil langsung dari master Employee (Database Karyawan).
 
-  const unassignedEmployees = employees.filter((e) => !manpowerList.some((m) => m.id === e.id));
+  // "Belum di-assign" = belum ada baris Manpower SAMA SEKALI, ATAU baris
+  // Manpower-nya ADA tapi namanya BEDA dari master (tanda data basi - ID ini
+  // dulu kepakai karyawan lain yang udah dihapus, terus ID-nya kepakai lagi).
+  // Kalau data basi itu nggak diikutkan di sini, karyawan yang ID-nya "warisan"
+  // dari yang dihapus jadi nggak bisa dipilih sama sekali di form ini.
+  const unassignedEmployees = employees.filter((e) => {
+    const mp = manpowerList.find((m) => m.id === e.id);
+    return !mp || mp.name !== e.fullName;
+  });
   const filteredUnassigned = unassignedEmployees.filter((e) =>
     e.fullName.toLowerCase().includes(addSearch.toLowerCase()) || e.nik.includes(addSearch)
   );
@@ -252,14 +261,24 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
       basicSalary: emp.basicSalary || 0,
       overtimeRate: emp.overtimeRate || 0,
     };
-    setManpowerList((prev) => [newManpower, ...prev]);
+    const existingManpower = manpowerList.find((m) => m.id === emp.id);
+    const isStale = !!existingManpower && existingManpower.name !== emp.fullName;
+
+    setManpowerList((prev) => isStale
+      ? prev.map((m) => (m.id === emp.id ? newManpower : m))
+      : [newManpower, ...prev]);
     setEmployees((prev) => prev.map((e) => (e.id === emp.id ? { ...e, role: addRole, project: addProject } : e)));
+
+    if (isStale) {
+      console.warn(`Data Manpower ${emp.id} basi (nama lama: "${existingManpower!.name}") - disinkronkan ke "${emp.fullName}".`);
+    }
 
     // Ini yang KELEWAT sebelumnya - data Manpower cuma kesimpen di tampilan,
     // nggak pernah dikirim ke backend. Makanya "Jumlah Manpower" balik ke 0
     // tiap kali halaman di-refresh, padahal Riwayat Gaji/Penempatan/Jabatan-nya
-    // udah kesimpen duluan.
-    api.post('/api/manpower', {
+    // udah kesimpen duluan. Pakai PUT (bukan POST) kalau barisnya udah ada
+    // tapi cuma isinya basi - biar nggak nabrak unique constraint employeeId.
+    const payload = {
       employeeId: newManpower.id,
       name: newManpower.name,
       role: newManpower.role,
@@ -273,9 +292,11 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
       basicSalary: newManpower.basicSalary || 0,
       allowance: newManpower.allowance || 0,
       overtimeRate: newManpower.overtimeRate || 0,
-    }).catch((err) => {
-      console.error('Gagal simpan manpower baru ke backend:', err);
-      setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
+    };
+    const req = isStale ? api.put(`/api/manpower/${emp.id}`, payload) : api.post('/api/manpower', payload);
+    req.catch((err) => {
+      console.error('Gagal simpan manpower ke backend:', err);
+      if (!isStale) setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
       alert(`GAGAL menyimpan karyawan ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
     });
 
@@ -676,25 +697,44 @@ export function MandaysPayrollWidget({ role }: { role: Role }) {
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 space-y-3">
             <div>
               <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Pilih Karyawan (dari Database Karyawan)</label>
-              <input
-                type="text"
-                placeholder="Cari nama / NIK..."
-                value={addSearch}
-                onChange={(e) => setAddSearch(e.target.value)}
-                className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-              <select
-                value={addEmployeeId}
-                onChange={(e) => setAddEmployeeId(e.target.value)}
-                className="w-full mt-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
-              >
-                <option value="">-- Pilih Karyawan --</option>
-                {filteredUnassigned.map((e) => (
-                  <option key={e.id} value={e.id}>{e.fullName} ({e.id})</option>
-                ))}
-              </select>
-              {filteredUnassigned.length === 0 && (
-                <p className="text-[10px] text-slate-400 mt-1">Semua karyawan di Database Karyawan sudah punya data payroll. Tambah karyawan baru dulu di menu Database Karyawan.</p>
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="Cari nama / NIK..."
+                  value={addSearch}
+                  onChange={(e) => { setAddSearch(e.target.value); setAddEmployeeId(''); setAddPickerOpen(true); }}
+                  onFocus={() => setAddPickerOpen(true)}
+                  onBlur={() => setTimeout(() => setAddPickerOpen(false), 150)}
+                  className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+                {addPickerOpen && (
+                  <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                    {filteredUnassigned.length === 0 ? (
+                      <p className="text-[10px] text-slate-400 px-3 py-2">Semua karyawan di Database Karyawan sudah punya data payroll. Tambah karyawan baru dulu di menu Database Karyawan.</p>
+                    ) : (
+                      filteredUnassigned.map((e) => (
+                        <button
+                          type="button"
+                          key={e.id}
+                          onMouseDown={() => {
+                            setAddEmployeeId(e.id);
+                            setAddSearch(`${e.fullName} (${e.id})`);
+                            setAddPickerOpen(false);
+                          }}
+                          className={cn(
+                            "w-full text-left px-3 py-2 text-xs hover:bg-blue-50 transition-colors",
+                            addEmployeeId === e.id ? "bg-blue-50 font-bold text-blue-700" : "text-slate-700"
+                          )}
+                        >
+                          {e.fullName} <span className="text-slate-400 font-mono">({e.id})</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+              {!addEmployeeId && addSearch && !addPickerOpen && (
+                <p className="text-[10px] text-amber-600 mt-1">Pilih salah satu karyawan dari daftar dulu.</p>
               )}
             </div>
 

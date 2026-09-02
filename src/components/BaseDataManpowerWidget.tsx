@@ -189,9 +189,14 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   const [assignRole, setAssignRole] = useState("");
   const [assignProject, setAssignProject] = useState("");
 
-  // Karyawan yang sudah ada di Database Karyawan TAPI belum punya record payroll
+  // Karyawan yang sudah ada di Database Karyawan TAPI belum punya record payroll -
+  // ATAU record payroll-nya ADA tapi namanya BEDA dari master (data basi, biasanya
+  // karena ID ini dulu kepakai karyawan lain yang udah dihapus terus kepakai lagi).
   const unassignedEmployees = useMemo(
-    () => employees.filter((e) => !manpowerList.some((m) => m.id === e.id)),
+    () => employees.filter((e) => {
+      const mp = manpowerList.find((m) => m.id === e.id);
+      return !mp || mp.name !== e.fullName;
+    }),
     [employees, manpowerList]
   );
 
@@ -600,13 +605,20 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     addToTodayAttendance(newItem);
 
     // Update tampilan LANGSUNG (responsif), baru kirim ke backend.
-    setManpowerList((prev) => [newItem, ...prev]);
+    const existingManpower = manpowerList.find((m) => m.id === newItem.id);
+    const isStale = !!existingManpower && existingManpower.name !== newItem.name;
+    if (isStale) {
+      console.warn(`Data Manpower ${newItem.id} basi (nama lama: "${existingManpower!.name}") - disinkronkan ke "${newItem.name}".`);
+      setManpowerList((prev) => prev.map((m) => (m.id === newItem.id ? newItem : m)));
+    } else {
+      setManpowerList((prev) => [newItem, ...prev]);
+    }
     resetAssignForm();
     setShowAssignForm(false);
     triggerNotification(`Gaji untuk ${selectedEmployee.fullName} berhasil disimpan!`);
 
     console.log('[Assign Gaji] Mengirim ke backend /api/manpower...', newItem);
-    api.post('/api/manpower', {
+    const payload = {
       employeeId: newItem.id,
       name: newItem.name,
       role: newItem.role,
@@ -620,12 +632,14 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       basicSalary: newItem.basicSalary || 0,
       allowance: newItem.allowance || 0,
       overtimeRate: newItem.overtimeRate || 0,
-    }).then((res) => {
+    };
+    const assignReq = isStale ? api.put(`/api/manpower/${newItem.id}`, payload) : api.post('/api/manpower', payload);
+    assignReq.then((res) => {
       console.log('[Assign Gaji] BERHASIL disimpan ke backend:', res);
     }).catch((err) => {
       console.error('[Assign Gaji] GAGAL simpan manpower baru ke backend:', err);
       // Rollback tampilan supaya nggak keliatan "berhasil" padahal nggak kesimpen di database
-      setManpowerList((prev) => prev.filter((m) => m.id !== newItem.id));
+      if (!isStale) setManpowerList((prev) => prev.filter((m) => m.id !== newItem.id));
       alert(`GAGAL menyimpan payroll ke database: ${err.message}\n\nData TIDAK tersimpan - coba lagi. Kemungkinan ID "${newItem.id}" sudah pernah dipakai sebelumnya (cek Prisma Studio).`);
     });
 

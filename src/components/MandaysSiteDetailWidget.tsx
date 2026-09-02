@@ -276,6 +276,7 @@ export function MandaysSiteDetailWidget({
   // Klik nama karyawan buka modal detail (global, lewat context - dirender sekali di App.tsx)
   const [addSearch, setAddSearch] = useState('');
   const [addEmployeeId, setAddEmployeeId] = useState('');
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
   const [addRole, setAddRole] = useState(refRoles[0] || 'Teknisi Lapangan');
   // Rate (Gaji Harian/Standby/Overtime/Allowance/Gaji Pokok) TIDAK diinput manual
   // lagi di sini - diambil langsung dari master Employee (Database Karyawan).
@@ -385,20 +386,34 @@ export function MandaysSiteDetailWidget({
     // Keanggotaan proyek (bisa lebih dari satu, simultan) sumber kebenarannya
     // ada di projectHistory/ProjectPlacementEntry di bawah, BUKAN di sini.
     // Kalau baris Manpower-nya belum ada sama sekali, baru kita CREATE
-    // (supaya dia muncul di absensi/payroll). Kalau udah ada (karena dia
-    // udah aktif di proyek lain), JANGAN di-overwrite/pindahin - biarin apa
-    // adanya, cukup tambahin penempatan proyek baru di bagian bawah.
+    // (supaya dia muncul di absensi/payroll).
     const existingManpower = manpowerList.find((m) => m.id === emp.id);
 
-    if (!existingManpower) {
-      setManpowerList((prev) => [newManpower, ...prev]);
+    // FIX: kalau existingManpower ADA tapi namanya BEDA dari master Employee
+    // sekarang, itu tanda data BASI - biasanya karena ID ini dulu kepakai
+    // karyawan lain yang udah dihapus, terus ID-nya kepakai lagi buat
+    // karyawan baru (ID di-generate dari angka yang tersedia). Baris Manpower
+    // lama yang "nyangkut" itu HARUS disinkronkan ke identitas yang baru -
+    // kalau dibiarkan, nama/rate karyawan LAMA yang muncul terus di
+    // Absensi/Payroll, bukan punya karyawan baru ini.
+    const isStale = !!existingManpower && existingManpower.name !== emp.fullName;
+
+    if (!existingManpower || isStale) {
+      setManpowerList((prev) => isStale
+        ? prev.map((m) => (m.id === emp.id ? newManpower : m))
+        : [newManpower, ...prev]);
       setEmployees((prev) => prev.map((e) => (e.id === emp.id ? { ...e, role: addRole, project: projectName } : e)));
+
+      if (isStale) {
+        console.warn(`Data Manpower ${emp.id} basi (nama lama: "${existingManpower!.name}") - disinkronkan ke "${emp.fullName}".`);
+      }
 
       // Ini yang KELEWAT sebelumnya - data Manpower cuma kesimpen di tampilan,
       // nggak pernah dikirim ke backend. Makanya "Jumlah Manpower" balik ke 0
       // tiap kali halaman di-refresh, padahal Riwayat Gaji/Penempatan/Jabatan-nya
-      // udah kesimpen duluan.
-      api.post('/api/manpower', {
+      // udah kesimpen duluan. Sama juga dipakai buat nyinkronin data basi -
+      // pakai PUT (bukan POST) kalau barisnya udah ada tapi cuma isinya salah.
+      const payload = {
         employeeId: newManpower.id,
         name: newManpower.name,
         role: newManpower.role,
@@ -412,9 +427,11 @@ export function MandaysSiteDetailWidget({
         basicSalary: newManpower.basicSalary || 0,
         allowance: newManpower.allowance || 0,
         overtimeRate: newManpower.overtimeRate || 0,
-      }).catch((err) => {
-        console.error('Gagal simpan manpower baru ke backend:', err);
-        setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
+      };
+      const req = isStale ? api.put(`/api/manpower/${emp.id}`, payload) : api.post('/api/manpower', payload);
+      req.catch((err) => {
+        console.error('Gagal simpan manpower ke backend:', err);
+        if (!isStale) setManpowerList((prev) => prev.filter((m) => m.id !== newManpower.id));
         alert(`GAGAL menyimpan karyawan ke database: ${err.message}\n\nData TIDAK tersimpan, coba ulangi.`);
       });
     }
@@ -801,30 +818,48 @@ export function MandaysSiteDetailWidget({
           <div className="space-y-3">
             <div>
               <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Pilih Karyawan (dari Database Karyawan)</label>
-              <input
-                type="text"
-                placeholder="Cari nama / NIK..."
-                value={addSearch}
-                onChange={(e) => setAddSearch(e.target.value)}
-                className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-              <select
-                value={addEmployeeId}
-                onChange={(e) => setAddEmployeeId(e.target.value)}
-                className="w-full mt-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
-              >
-                <option value="">-- Pilih Karyawan --</option>
-                {filteredUnassigned.map((e) => {
-                  const asal = proyekSaatIni(e.id);
-                  return (
-                    <option key={e.id} value={e.id}>
-                      {e.fullName} ({e.id}){asal ? ` - sekarang di ${asal}` : ''}
-                    </option>
-                  );
-                })}
-              </select>
-              {filteredUnassigned.length === 0 && (
-                <p className="text-[10px] text-slate-400 mt-1">Semua karyawan sudah ada di proyek ini. Tambah karyawan baru dulu di menu Database Karyawan.</p>
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="Cari nama / NIK..."
+                  value={addSearch}
+                  onChange={(e) => { setAddSearch(e.target.value); setAddEmployeeId(''); setAddPickerOpen(true); }}
+                  onFocus={() => setAddPickerOpen(true)}
+                  onBlur={() => setTimeout(() => setAddPickerOpen(false), 150)}
+                  className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+                {addPickerOpen && (
+                  <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                    {filteredUnassigned.length === 0 ? (
+                      <p className="text-[10px] text-slate-400 px-3 py-2">Semua karyawan sudah ada di proyek ini. Tambah karyawan baru dulu di menu Database Karyawan.</p>
+                    ) : (
+                      filteredUnassigned.map((e) => {
+                        const asal = proyekSaatIni(e.id);
+                        return (
+                          <button
+                            type="button"
+                            key={e.id}
+                            onMouseDown={() => {
+                              setAddEmployeeId(e.id);
+                              setAddSearch(`${e.fullName} (${e.id})`);
+                              setAddPickerOpen(false);
+                            }}
+                            className={cn(
+                              "w-full text-left px-3 py-2 text-xs hover:bg-blue-50 transition-colors",
+                              addEmployeeId === e.id ? "bg-blue-50 font-bold text-blue-700" : "text-slate-700"
+                            )}
+                          >
+                            {e.fullName} <span className="text-slate-400 font-mono">({e.id})</span>
+                            {asal && <span className="block text-[9px] text-amber-600">sekarang di {asal}</span>}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+              {!addEmployeeId && addSearch && !addPickerOpen && (
+                <p className="text-[10px] text-amber-600 mt-1">Pilih salah satu karyawan dari daftar dulu.</p>
               )}
             </div>
 

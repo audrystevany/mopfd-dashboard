@@ -1,6 +1,6 @@
 import React from 'react';
 import { 
-  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check, Trash2
+  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check, Trash2, Search
 } from 'lucide-react';
 import { 
   KpiLeaderboardWidget, RecruitmentWidget, MandaysRecapWidget 
@@ -40,6 +40,9 @@ export function ProjectModuleWidget({
   } = useAppContext();
   // Default to null, so it shows the project selection menu first
   const [selectedProject, setSelectedProject] = React.useState<string | null>(null);
+  const [projectSearch, setProjectSearch] = React.useState("");
+
+
 
   // Scroll ke atas tiap kali pindah masuk/keluar detail satu proyek, biar nggak
   // "nyangkut" di posisi scroll halaman sebelumnya.
@@ -128,6 +131,7 @@ export function ProjectModuleWidget({
   const [editingPlacementId, setEditingPlacementId] = React.useState<string | null>(null);
   const [placementDraft, setPlacementDraft] = React.useState<{ dateStart: string; dateEnd: string }>({ dateStart: '', dateEnd: '' });
   const [showTeamPanel, setShowTeamPanel] = React.useState(false);
+  const [teamSearch, setTeamSearch] = React.useState("");
 
   const startEditPlacement = (entry: { id: string; dateStart: string; dateEnd: string | null }) => {
     setEditingPlacementId(entry.id);
@@ -381,6 +385,17 @@ export function ProjectModuleWidget({
             </h2>
           </div>
 
+          <div className="relative max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={projectSearch}
+              onChange={(e) => setProjectSearch(e.target.value)}
+              placeholder="Cari nama proyek/situs..."
+              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium text-slate-700"
+            />
+          </div>
+
           {/* Dashboard Ringkasan - dihitung otomatis dari data master proyek
               (projectMeta), jadi begitu status/info proyek berubah, angka di
               sini ikut ke-update otomatis juga. */}
@@ -428,7 +443,7 @@ export function ProjectModuleWidget({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {availableProjects.map((proj) => {
+                {availableProjects.filter((proj) => proj.toLowerCase().includes(projectSearch.toLowerCase())).map((proj) => {
                   // FIX: dulu headcount diambil dari manpowerList.project (kolom
                   // tunggal per karyawan), jadi kalau seseorang aktif di 2+ proyek
                   // sekaligus, dia cuma "kehitung" di SATU proyek dan proyek lain
@@ -677,6 +692,11 @@ export function ProjectModuleWidget({
         {selectedProject !== 'Semua' && (() => {
           const teamEntries = projectHistory
             .filter((p) => p.project === selectedProject)
+            .filter((p) => {
+              if (!teamSearch) return true;
+              const person = manpowerList.find((m) => m.id === p.manpowerId);
+              return (person?.name || p.manpowerId).toLowerCase().includes(teamSearch.toLowerCase());
+            })
             .sort((a, b) => (b.isActive ? 1 : 0) - (a.isActive ? 1 : 0) || b.dateStart.localeCompare(a.dateStart));
           return (
             <div className="px-6 py-4 border-b border-slate-100 bg-white">
@@ -689,7 +709,18 @@ export function ProjectModuleWidget({
               </button>
 
               {showTeamPanel && (
-                <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+                <div className="mt-3 space-y-2">
+                  <div className="relative max-w-xs">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={teamSearch}
+                      onChange={(e) => setTeamSearch(e.target.value)}
+                      placeholder="Cari nama karyawan..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium text-slate-700"
+                    />
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -780,6 +811,7 @@ export function ProjectModuleWidget({
                   <span className="text-[9px] text-slate-400 font-medium block px-3 py-2 bg-slate-50/50">
                     Absensi cuma nampilin karyawan pada tanggal yang berada di antara Tanggal Mulai & Selesai Penugasan-nya masing-masing.
                   </span>
+                  </div>
                 </div>
               )}
             </div>

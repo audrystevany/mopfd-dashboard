@@ -179,6 +179,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   }, [history.length, manpowerList, setHistory, todayStr]);
 
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const [projectPickerSearch, setProjectPickerSearch] = useState("");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'harian' | 'bulanan' | 'rekap'>('harian');
   const [period, setPeriod] = useState<PayrollPeriod>(() => getPeriodForDate(todayStr));
@@ -688,6 +689,17 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             </div>
           </div>
 
+          <div className="relative max-w-sm mb-4">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={projectPickerSearch}
+              onChange={(e) => setProjectPickerSearch(e.target.value)}
+              placeholder="Cari nama proyek..."
+              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium text-slate-700"
+            />
+          </div>
+
           <div className="overflow-x-auto border border-slate-100 rounded-xl">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -698,7 +710,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                 </tr>
               </thead>
               <tbody className="text-xs font-medium divide-y divide-slate-100">
-                {availableProjects.map(p => {
+                {availableProjects.filter(p => p.toLowerCase().includes(projectPickerSearch.toLowerCase())).map(p => {
                   // Sama kayak fix headcount di Modul Proyek - hitung dari
                   // penempatan aktif (projectHistory), bukan manpowerList.project,
                   // supaya karyawan yang megang proyek ini SEKALIGUS proyek lain
