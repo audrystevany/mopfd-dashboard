@@ -394,10 +394,14 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     // tersimpan, tidak dihapus/ditimpa.
     if (projectChanged && current) {
       const lastWorkDate = getLastWorkDate(id, current.project) || today;
-      const oldActivePlacement = projectHistory.find((p) => p.manpowerId === id && p.isActive);
+      // Cuma tutup placement utk PROJECT LAMA yang sedang diganti (bukan "any"
+      // placement aktif) - karyawan sekarang bisa punya placement aktif lain
+      // yang concurrent (ditambahkan lewat "Tambah ke Project" di modul lain)
+      // dan itu TIDAK boleh ikut ketutup cuma gara-gara primary project-nya diedit.
+      const oldActivePlacement = projectHistory.find((p) => p.manpowerId === id && p.project === current.project && p.isActive);
       setProjectHistory((prev) => {
         const closed = prev.map((p) =>
-          p.manpowerId === id && p.isActive ? { ...p, isActive: false, dateEnd: lastWorkDate } : p
+          p.manpowerId === id && p.project === current.project && p.isActive ? { ...p, isActive: false, dateEnd: lastWorkDate } : p
         );
         const newEntry: ProjectPlacementEntry = {
           id: `PLC-${id}-${Date.now()}`,
@@ -557,23 +561,10 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     );
     const placementEntryId = `PLC-${selectedEmployee.id}-${Date.now()}`;
     if (!alreadyActivePlacement) {
-      // Kalau orang ini kebetulan masih punya penempatan aktif di proyek LAIN,
-      // tutup dulu itu (dianggap "pindah") - biar dia nggak nyangkut aktif di
-      // dua proyek sekaligus dan muncul di Tim & Penugasan proyek yang salah.
-      const otherActivePlacements = projectHistory.filter(
-        (p) => p.manpowerId === selectedEmployee.id && p.project !== assignProject && p.isActive
-      );
-      if (otherActivePlacements.length > 0) {
-        const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-        setProjectHistory((prev) => prev.map((p) =>
-          otherActivePlacements.some((o) => o.id === p.id) ? { ...p, isActive: false, dateEnd: yesterday } : p
-        ));
-        otherActivePlacements.forEach((p) => {
-          api.put(`/api/project-placements/${p.id}`, { isActive: false, dateEnd: yesterday }).catch((err) => {
-            console.error('Gagal tutup penempatan lama di proyek lain:', err);
-          });
-        });
-      }
+      // CATATAN: dulu di sini penempatan aktif di project LAIN otomatis ditutup
+      // (dianggap "pindah"). Sekarang 1 karyawan boleh aktif di banyak project
+      // sekaligus, jadi placement project lain TIDAK disentuh sama sekali -
+      // "Assign Gaji" ke project baru cuma menambah, bukan memindah.
       setProjectHistory((prev) => [
         {
           id: placementEntryId,

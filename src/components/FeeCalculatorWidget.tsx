@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { CurrencyInput } from './CurrencyInput';
 import { Role, InvoiceData } from '../types';
+import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
 import { REK_TUJUAN_OPTIONS } from '../lib/Invoicecalc';
 
 // ============================================================================
@@ -40,7 +41,7 @@ const emptyRow = (): OperationalRow => ({ position: '', unit: 'Mandays', qty: ''
 const formatRupiah = (v: number) => `Rp ${Math.round(v).toLocaleString('id-ID')}`;
 
 export function FeeCalculatorWidget({ role }: { role: Role }) {
-  const { manpowerList, invoiceList, setInvoiceList, availableProjects: refProjects, availableRoles: refRoles, projectBudgets } = useAppContext();
+  const { manpowerList, employees, projectHistory, rateHistory, salaryHistory, invoiceList, setInvoiceList, availableProjects: refProjects, availableRoles: refRoles, projectBudgets } = useAppContext();
   const [selectedProject, setSelectedProject] = useState<string>(refProjects[0] || "Project Site Alpha");
   const [operationalRows, setOperationalRows] = useState<OperationalRow[]>(
     Array.from({ length: ROWS_COUNT }, emptyRow)
@@ -60,15 +61,35 @@ export function FeeCalculatorWidget({ role }: { role: Role }) {
   // Dashboard Eksekutif, biar konsisten) ----
   const budget = projectBudgets[selectedProject] ?? 0;
   const realisasi = useMemo(() => {
+    // Keanggotaan proyek sekarang bisa CONCURRENT (1 karyawan aktif di lebih
+    // dari 1 proyek) - jadi jangan cuma andalkan Manpower.project (field
+    // tunggal, cuma "proyek utama"). Anggota = punya placement aktif di
+    // proyek ini, ATAU (kalau belum pernah punya placement sama sekali di
+    // manapun) Manpower.project-nya cocok - biar data lama yang belum
+    // sempat dicatat di projectHistory tetap kehitung, sama seperti pola
+    // yang sudah dipakai di Absensi/Tim Proyek.
+    const membersInProject = new Set(
+      projectHistory.filter((p) => p.project === selectedProject && p.isActive).map((p) => p.manpowerId)
+    );
     return manpowerList
-      .filter((m) => m.project === selectedProject)
+      .filter((m) => {
+        const hasAnyPlacement = projectHistory.some((p) => p.manpowerId === m.id);
+        return membersInProject.has(m.id) || (!hasAnyPlacement && m.project === selectedProject);
+      })
       .reduce((sum, m) => {
-        const basic = m.basicSalary || 0;
-        const allowance = m.allowance || 0;
-        const ot = (m.overtimeHours || 0) * (m.overtimeRate || 0);
-        return sum + basic + allowance + ot;
+        const emp = employees.find((e) => e.id === m.id);
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (emp?.employeeType === 'Harian') {
+          const rate = resolveHarianRate(emp, rateHistory, m.id, todayStr, selectedProject);
+          const ot = (m.overtimeHours || 0) * rate.overtimeRate;
+          return sum + rate.allowance + ot;
+        }
+        const monthStr = todayStr.slice(0, 7);
+        const rate = resolveBulananRate(emp, salaryHistory, m.id, monthStr, selectedProject);
+        const ot = (m.overtimeHours || 0) * rate.overtimeRate;
+        return sum + rate.amount + rate.allowance + ot;
       }, 0);
-  }, [manpowerList, selectedProject]);
+  }, [manpowerList, employees, projectHistory, rateHistory, salaryHistory, selectedProject]);
   const advance = budget - realisasi;
 
   // ---- Bagian B: Biaya Operasional - 9 baris manual, Total = Qty x Gaji ----

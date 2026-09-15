@@ -14,6 +14,7 @@ import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
 import { generateMonthlyBudgetTrend } from '../lib/budgetChart';
+import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
@@ -42,45 +43,17 @@ export function SalaryWidget({ role }: { role: Role }) {
 
   const getEmployee = (id: string) => employees.find((e) => e.id === id);
 
-  // Rate Harian yang berlaku PADA tanggal tertentu - sama persis logikanya
-  // kayak di Gaji Harian & Kasbon, biar konsisten (histori nggak ikut berubah
-  // kalau rate master diedit belakangan).
-  const getRateForDate = (employeeId: string, date: string) => {
-    const entry = rateHistory.find(
-      (r) => r.manpowerId === employeeId && r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date)
-    );
-    if (entry) return entry;
-    const emp = getEmployee(employeeId);
-    return { dailyRate: emp?.dailyRate || 0, standbyRate: emp?.standbyRate || 0, overtimeRate: emp?.overtimeRate || 0, allowance: emp?.allowance || 0 };
-  };
+  // Rate Harian yang berlaku PADA tanggal & project tertentu - dipakai
+  // rateResolver bersama (lihat src/lib/rateResolver.ts) supaya konsisten
+  // dgn Gaji Harian & Kasbon. Rate khusus project (kalau ada) menang, kalau
+  // tidak fallback ke rate default employee di tanggal itu, lalu ke master.
+  const getRateForDate = (employeeId: string, date: string, project?: string | null) =>
+    resolveHarianRate(getEmployee(employeeId), rateHistory, employeeId, date, project);
 
-  // Gaji Bulanan yang berlaku PADA bulan tertentu - ambil dari Riwayat Gaji
-  // (bukan cuma basicSalary master live), biar sesuai kondisi bulan itu.
-  // Sekarang juga mencakup Standby/Overtime/Allowance per periode, bukan
-  // cuma gaji pokok - biar rekap bulan lama nggak ikut berubah kalau
-  // rate-rate itu diedit belakangan.
-  const getBulananRateForMonth = (employeeId: string, monthStr: string) => {
-    const monthEnd = `${monthStr}-31`; // string compare aman karena format YYYY-MM-DD konsisten
-    const entry = salaryHistory
-      .filter((s) => s.manpowerId === employeeId && s.effectiveFrom <= monthEnd && (!s.effectiveTo || s.effectiveTo >= `${monthStr}-01`))
-      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
-    const emp = getEmployee(employeeId);
-    if (entry) {
-      // Baris Riwayat Gaji LAMA (dibuat sebelum standbyRate/overtimeRate/
-      // allowance ada di tabel ini) nyimpen ketiganya sebagai 0 default -
-      // padahal master Employee udah keisi. Kalau ketiganya kebetulan 0
-      // BARENGAN, anggap baris lama yang belum kesentuh, pakai punya master
-      // buat 3 field itu (amount/gaji pokok tetap dari histori).
-      const legacyUnset = entry.standbyRate === 0 && entry.overtimeRate === 0 && entry.allowance === 0;
-      return {
-        amount: entry.amount,
-        standbyRate: legacyUnset ? (emp?.standbyRate || 0) : (entry.standbyRate || 0),
-        overtimeRate: legacyUnset ? (emp?.overtimeRate || 0) : (entry.overtimeRate || 0),
-        allowance: legacyUnset ? (emp?.allowance || 0) : (entry.allowance || 0),
-      };
-    }
-    return { amount: emp?.basicSalary || 0, standbyRate: emp?.standbyRate || 0, overtimeRate: emp?.overtimeRate || 0, allowance: emp?.allowance || 0 };
-  };
+  // Gaji Bulanan yang berlaku PADA bulan & project tertentu - sama, lewat
+  // resolver bersama supaya rate khusus project (kalau ada) ikut kepakai.
+  const getBulananRateForMonth = (employeeId: string, monthStr: string, project?: string | null) =>
+    resolveBulananRate(getEmployee(employeeId), salaryHistory, employeeId, monthStr, project);
 
   // ------------------------------------------------------------------
   // REKAP PER BULAN (dipilih dari dropdown) - Gaji Pokok Bulanan + Harian
@@ -98,7 +71,8 @@ export function SalaryWidget({ role }: { role: Role }) {
     // bawah per hari absensi (sama kayak Harian) - bukan flat lagi.
     const bulananIds = new Set(manpowerList.filter((m) => m.employeeType === 'Bulanan').map((m) => m.id));
     bulananIds.forEach((id) => {
-      gajiPokokBulanan += getBulananRateForMonth(id, selectedMonth).amount;
+      const m = manpowerList.find((mp) => mp.id === id);
+      gajiPokokBulanan += getBulananRateForMonth(id, selectedMonth, m?.project).amount;
     });
 
     // Harian & Overtime & Allowance (semua tipe): scan tiap hari absensi
@@ -112,7 +86,7 @@ export function SalaryWidget({ role }: { role: Role }) {
           const emp = getEmployee(rec.id);
           if (!emp) return;
           if (emp.employeeType === 'Harian') {
-            const rate = getRateForDate(rec.id, day.date);
+            const rate = getRateForDate(rec.id, day.date, rec.project);
             if (rec.status === 'Hadir') {
               const pct = rec.shift === 'Pagi & Siang' ? 1 : (rec.shift === 'Pagi' || rec.shift === 'Siang') ? 0.5 : 0;
               gajiPokokHarian += (rate.dailyRate || 0) * pct;
@@ -128,7 +102,7 @@ export function SalaryWidget({ role }: { role: Role }) {
           } else {
             // Bulanan: overtime pakai rate flat (jam x rate), bukan per 0.5 jam.
             // Rate diambil dari Riwayat Gaji bulan itu (bukan master live).
-            const salRate = getBulananRateForMonth(rec.id, selectedMonth);
+            const salRate = getBulananRateForMonth(rec.id, selectedMonth, rec.project);
             if ((rec.overtimeHours || 0) > 0) {
               realisasiOvertime += rec.overtimeHours * salRate.overtimeRate;
             }

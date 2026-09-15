@@ -1295,7 +1295,7 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
 
       {/* Modal Detail Karyawan - global, bisa dipicu dari widget manapun lewat
           setEmployeeDetailTarget(nama/id) di context */}
-      <EmployeeDetailModal />
+      <EmployeeDetailModal role={role} />
     </AppProvider>
   );
 }

@@ -363,7 +363,11 @@ export default function DatabaseKaryawanWidget({
       return;
     }
     const existing = getPeriodeList(editingEmployeeId, emp.employeeType);
-    const overlap = existing.find((p) => periodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && periodeForm.effectiveTo >= p.effectiveFrom);
+    // Form ini SELALU bikin periode DEFAULT (nggak ada pilihan project) -
+    // jadi overlap cuma dicek sesama periode Default, bukan ke periode
+    // project-specific (itu independen, dikelola di tab "Rate" / Detail
+    // Karyawan).
+    const overlap = existing.filter((p) => !p.project).find((p) => periodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && periodeForm.effectiveTo >= p.effectiveFrom);
     if (overlap) {
       alert(`Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'}. Ganti dulu tanggalnya, atau edit Sampai periode itu.`);
       return;
@@ -454,7 +458,13 @@ export default function DatabaseKaryawanWidget({
       return;
     }
     const list = getPeriodeList(editingEmployeeId!, type);
-    const overlap = list.find((p) => p.id !== entryId && editPeriodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && editPeriodeForm.effectiveTo >= p.effectiveFrom);
+    const editingEntry = list.find((p) => p.id === entryId);
+    // Overlap & sync-ke-master HARUS dibatasi ke project yang SAMA dengan
+    // baris yang sedang diedit - kalau nggak, edit periode project-specific
+    // bisa salah nganggep tabrakan sama periode Default (padahal independen),
+    // dan yang lebih parah bisa nyalin rate KHUSUS project ke rate MASTER
+    // employee (merusak default-nya).
+    const overlap = list.filter((p) => (p.project || null) === (editingEntry?.project || null)).find((p) => p.id !== entryId && editPeriodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && editPeriodeForm.effectiveTo >= p.effectiveFrom);
     if (overlap) {
       alert(`Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'}.`);
       return;
@@ -475,7 +485,7 @@ export default function DatabaseKaryawanWidget({
       const patch = { ...salFields, effectiveFrom: editPeriodeForm.effectiveFrom, effectiveTo: editPeriodeForm.effectiveTo, isActive };
       setSalaryHistory((prev) => prev.map((s) => (s.id === entryId ? { ...s, ...patch } : s)));
       api.put(`/api/salary-history/${entryId}`, patch).catch((err) => console.error('Gagal update periode gaji:', err));
-      if (isActive) {
+      if (isActive && !editingEntry?.project) {
         setEmployees((prev) => prev.map((e) => (e.id === editingEmployeeId ? { ...e, basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance } : e)));
         setManpowerList((prev) => prev.map((m) => (m.id === editingEmployeeId ? { ...m, basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance } : m)));
         setForm((f) => ({ ...f, basicSalary: String(salFields.amount), standbyRate: String(salFields.standbyRate), overtimeRate: String(salFields.overtimeRate), allowance: String(salFields.allowance) }));
@@ -491,7 +501,7 @@ export default function DatabaseKaryawanWidget({
       const patch = { ...rates, effectiveFrom: editPeriodeForm.effectiveFrom, effectiveTo: editPeriodeForm.effectiveTo, isActive };
       setRateHistory((prev) => prev.map((r) => (r.id === entryId ? { ...r, ...patch } : r)));
       api.put(`/api/rate-history/${entryId}`, patch).catch((err) => console.error('Gagal update periode rate:', err));
-      if (isActive) {
+      if (isActive && !editingEntry?.project) {
         setEmployees((prev) => prev.map((e) => (e.id === editingEmployeeId ? { ...e, ...rates } : e)));
         setManpowerList((prev) => prev.map((m) => (m.id === editingEmployeeId ? { ...m, ...rates } : m)));
         setForm((f) => ({ ...f, dailyRate: String(rates.dailyRate), standbyRate: String(rates.standbyRate), overtimeRate: String(rates.overtimeRate), allowance: String(rates.allowance) }));
@@ -1101,6 +1111,7 @@ export default function DatabaseKaryawanWidget({
                       <thead className="bg-slate-50">
                         <tr>
                           <th className="text-left px-2.5 py-1.5 font-bold text-slate-500 uppercase">Periode</th>
+                          <th className="text-left px-2.5 py-1.5 font-bold text-slate-500 uppercase">Project</th>
                           <th className="text-right px-2.5 py-1.5 font-bold text-slate-500 uppercase">Nominal</th>
                           <th className="text-center px-2.5 py-1.5 font-bold text-slate-500 uppercase">Status</th>
                           <th className="px-2 py-1.5"></th>
@@ -1108,12 +1119,12 @@ export default function DatabaseKaryawanWidget({
                       </thead>
                       <tbody>
                         {getPeriodeList(editingEmployeeId, form.employeeType).length === 0 && (
-                          <tr><td colSpan={4} className="text-center px-2.5 py-3 text-slate-400">Belum ada</td></tr>
+                          <tr><td colSpan={5} className="text-center px-2.5 py-3 text-slate-400">Belum ada</td></tr>
                         )}
                         {getPeriodeList(editingEmployeeId, form.employeeType).map((p: any) => (
                           editingPeriodeId === p.id ? (
                             <tr key={p.id} className="border-t border-slate-100 bg-blue-50/40">
-                              <td colSpan={4} className="p-2.5">
+                              <td colSpan={5} className="p-2.5">
                                 <div className="space-y-2">
                                   <div className="grid grid-cols-2 gap-2">
                                     <div>
@@ -1174,6 +1185,11 @@ export default function DatabaseKaryawanWidget({
                           ) : (
                             <tr key={p.id} className="border-t border-slate-100">
                               <td className="px-2.5 py-1.5 text-slate-600">{p.effectiveFrom} &rarr; {p.effectiveTo}</td>
+                              <td className="px-2.5 py-1.5">
+                                <span className={cn("px-1.5 py-0.5 rounded-full text-[9px] font-bold", p.project ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-500")}>
+                                  {p.project || 'Default'}
+                                </span>
+                              </td>
                               <td className="px-2.5 py-1.5 text-right font-mono text-slate-700">
                                 {form.employeeType === 'Bulanan'
                                   ? `Rp ${Number(p.amount).toLocaleString('id-ID')}`

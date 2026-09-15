@@ -206,6 +206,11 @@ model SalaryHistoryEntry {
   standbyRate   Float    @default(0)
   overtimeRate  Float    @default(0)
   allowance     Float    @default(0)
+  // NULL = rate DEFAULT employee ini (baris lama SEMUA otomatis begini - tidak
+  // ada backfill/perubahan apapun). Terisi = rate ini HANYA berlaku utk
+  // employee+project ini, terpisah dari histori default & dari project lain.
+  // Lihat src/lib/rateResolver.ts utk urutan resolusinya.
+  project       String?
   effectiveFrom String   // "YYYY-MM-DD"
   effectiveTo   String?  // null = masih aktif
   isActive      Boolean  @default(true)
@@ -259,6 +264,10 @@ model RateHistoryEntry {
   standbyRate   Float    @default(0)
   overtimeRate  Float    @default(0)
   allowance     Float    @default(0)
+  // NULL = rate DEFAULT employee ini (baris lama SEMUA otomatis begini).
+  // Terisi = rate ini HANYA berlaku utk employee+project ini. Lihat
+  // src/lib/rateResolver.ts utk urutan resolusinya.
+  project       String?
   effectiveFrom String   // "YYYY-MM-DD"
   effectiveTo   String?  // null = masih aktif
   isActive      Boolean  @default(true)

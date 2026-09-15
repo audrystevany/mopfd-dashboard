@@ -303,6 +303,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           standbyRate: r.standbyRate,
           overtimeRate: r.overtimeRate,
           allowance: r.allowance,
+          project: r.project ?? null,
           effectiveFrom: r.effectiveFrom,
           effectiveTo: r.effectiveTo || null,
           isActive: r.isActive,
@@ -326,6 +327,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           standbyRate: s.standbyRate || 0,
           overtimeRate: s.overtimeRate || 0,
           allowance: s.allowance || 0,
+          project: s.project ?? null,
           effectiveFrom: s.effectiveFrom,
           effectiveTo: s.effectiveTo || null,
           isActive: s.isActive,
@@ -581,14 +583,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     // ---- Salary History ----
     const onSalaryHistoryChange = (s: any) => {
-      const mapped: SalaryHistoryEntry = { id: s.entryId, manpowerId: s.employeeId, amount: s.amount, standbyRate: s.standbyRate || 0, overtimeRate: s.overtimeRate || 0, allowance: s.allowance || 0, effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, isActive: s.isActive, reason: s.reason || undefined, changedBy: s.changedBy, changedAt: s.changedAt };
+      const mapped: SalaryHistoryEntry = { id: s.entryId, manpowerId: s.employeeId, amount: s.amount, standbyRate: s.standbyRate || 0, overtimeRate: s.overtimeRate || 0, allowance: s.allowance || 0, project: s.project ?? null, effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, isActive: s.isActive, reason: s.reason || undefined, changedBy: s.changedBy, changedAt: s.changedAt };
       setSalaryHistory((prev) => upsertBy(prev, mapped, (x) => x.id));
     };
     const onSalaryHistoryDeleted = (p: { id: string }) => setSalaryHistory((prev) => removeBy(prev, p.id, (x) => x.id));
 
     // ---- Rate History ----
     const onRateHistoryChange = (r: any) => {
-      const mapped: RateHistoryEntry = { id: r.entryId, manpowerId: r.employeeId, dailyRate: r.dailyRate, standbyRate: r.standbyRate, overtimeRate: r.overtimeRate, allowance: r.allowance, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo || null, isActive: r.isActive, changedBy: r.changedBy, changedAt: r.changedAt };
+      const mapped: RateHistoryEntry = { id: r.entryId, manpowerId: r.employeeId, dailyRate: r.dailyRate, standbyRate: r.standbyRate, overtimeRate: r.overtimeRate, allowance: r.allowance, project: r.project ?? null, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo || null, isActive: r.isActive, changedBy: r.changedBy, changedAt: r.changedAt };
       setRateHistory((prev) => upsertBy(prev, mapped, (x) => x.id));
     };
     const onRateHistoryDeleted = (p: { id: string }) => setRateHistory((prev) => removeBy(prev, p.id, (x) => x.id));

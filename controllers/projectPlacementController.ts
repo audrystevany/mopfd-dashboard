@@ -6,7 +6,7 @@ import { broadcastChange } from "../lib/socket";
 // Hanya field di daftar ini yang boleh masuk ke database. Field lain di body
 // request DIABAIKAN - ini mencegah mass assignment, yaitu penyerang menyelipkan
 // kolom sensitif (mis. id, createdAt, atau kolom keamanan) lewat body.
-const FIELD_DIIZINKAN = ["entryId", "employeeId", "project", "dateStart", "dateEnd", "isActive"] as const;
+const FIELD_DIIZINKAN = ["entryId", "employeeId", "project", "dateStart", "dateEnd", "isActive", "dailyRate", "standbyRate", "overtimeRate", "allowance", "basicSalary"] as const;
 
 function saring(body: any) {
   const bersih: any = {};

@@ -33,7 +33,8 @@ export function ExportReportWidget({
     kpiList, 
     warningLetters, 
     invoiceList, 
-    insuranceList 
+    insuranceList,
+    projectHistory,
   } = useAppContext();
 
   // Active module for export selection
@@ -74,11 +75,21 @@ export function ExportReportWidget({
     { id: 'm8', name: 'Pelacakan Rekrutmen (Recruitment)', category: 'Finance' }
   ];
 
-  // Derive all project list
+  // Derive all project list. Digabung dari Manpower.project (proyek utama)
+  // DAN projectHistory (penempatan aktif) - supaya proyek KEDUA/dst milik
+  // karyawan yang aktif di banyak proyek sekaligus tetap muncul di filter,
+  // bukan cuma proyek utamanya.
+  //
+  // CATATAN/BATASAN: baris laporan Manpower (modul m11 dkk) masih satu baris
+  // per karyawan dengan satu kolom "Lokasi Proyek" (dari Manpower.project) -
+  // kalau karyawan itu concurrent di >1 proyek, baris laporan itu tetap cuma
+  // nampilin proyek utamanya. Memecah jadi satu baris per (karyawan, proyek)
+  // butuh perubahan struktur laporan yang lebih besar, belum dilakukan di sini.
   const allProjects = useMemo(() => {
-    const list = manpowerList.map(m => m.project);
-    return Array.from(new Set(list));
-  }, [manpowerList]);
+    const fromManpower = manpowerList.map(m => m.project);
+    const fromPlacements = projectHistory.map(p => p.project);
+    return Array.from(new Set([...fromManpower, ...fromPlacements]));
+  }, [manpowerList, projectHistory]);
 
   // Define full columns schema per module
   const COLUMNS_SCHEMA: Record<string, ColumnConfig[]> = {

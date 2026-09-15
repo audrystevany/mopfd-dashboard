@@ -4,10 +4,12 @@ import {
 } from 'lucide-react';
 import { Card, CardTitle } from './Card';
 import { CurrencyInput } from './CurrencyInput';
+import { RatePeriodManager } from './RatePeriodManager';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role, Manpower, InvoiceData } from '../types';
+import { resolveHarianRate } from '../lib/rateResolver';
 
 // ============================================================================
 // Gaji Harian & Kasbon - KHUSUS karyawan Harian (bayaran mingguan).
@@ -63,24 +65,13 @@ export function GajiHarianWidget({ role }: { role: Role }) {
 
   const getEmployee = (id: string) => employees.find((e) => e.id === id);
 
-  // Rate yang BENERAN dipakai buat hitung tanggal tertentu - cari bundel rate
-  // yang effectiveFrom/effectiveTo-nya nyakup tanggal itu di Riwayat Rate.
-  // Kalau belum ada histori sama sekali (misal karyawan baru banget), fallback
-  // ke rate master di Employee. Ini yang bikin hari-hari LAMA tetap kepakein
-  // rate yang berlaku SAAT ITU walau rate master sekarang udah beda.
-  const getRateForDate = (employeeId: string, date: string) => {
-    const entry = rateHistory.find(
-      (r) => r.manpowerId === employeeId && r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date)
-    );
-    if (entry) return entry;
-    const emp = getEmployee(employeeId);
-    return {
-      dailyRate: emp?.dailyRate || 0,
-      standbyRate: emp?.standbyRate || 0,
-      overtimeRate: emp?.overtimeRate || 0,
-      allowance: emp?.allowance || 0,
-    };
-  };
+  // Rate Harian efektif utk tanggal & project tertentu - urutan prioritas ada
+  // di src/lib/rateResolver.ts: rate khusus project (kalau ada baris di
+  // Riwayat Rate dgn project itu) -> rate default employee di tanggal itu ->
+  // fallback ke master Employee. Behavior lama (sebelum fitur rate-per-project)
+  // persis tercakup di jalur "rate default" ini.
+  const getRateForDate = (employeeId: string, date: string, project?: string | null) =>
+    resolveHarianRate(getEmployee(employeeId), rateHistory, employeeId, date, project);
 
   const [weekStart, setWeekStart] = useState<Date>(getMonday(new Date()));
   const weekDates = useMemo(() => Array.from({ length: 7 }, (_, i) => toDateStr(addDays(weekStart, i))), [weekStart]);
@@ -90,7 +81,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   const [kasbonData, setKasbonData] = useState<Record<string, KasbonEntry[]>>({});
 
   const [detailEmployeeId, setDetailEmployeeId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<'absensi' | 'kasbon'>('absensi');
+  const [detailTab, setDetailTab] = useState<'absensi' | 'kasbon' | 'rate'>('absensi');
   const [kasbonForm, setKasbonForm] = useState({ date: toDateStr(new Date()), amount: '', note: '' });
 
   const [showGenerateInvoice, setShowGenerateInvoice] = useState(false);
@@ -100,31 +91,41 @@ export function GajiHarianWidget({ role }: { role: Role }) {
 
   const getEntryKey = (employeeId: string) => `${employeeId}|${weekKey}`;
 
-  // Ambil status Hadir/Standby, Shift, jam Overtime, & Allowance dari data
-  // Absensi Harian asli (attendanceHistory) - read-only di sini.
+  // Ambil status Hadir/Standby, Shift, jam Overtime, Allowance, & PROJECT dari
+  // data Absensi Harian asli (attendanceHistory) - read-only di sini. Project
+  // dibawa serta supaya rate yang dipakai adalah rate KHUSUS project tempat
+  // dia tercatat hadir hari itu (bukan cuma rate default employee).
   const getAbsensi = (employeeId: string, date: string): {
     hadir: boolean; standby: boolean; shift: 'Pagi' | 'Siang' | 'Pagi & Siang' | null;
-    overtimeHours: number; allowanceGiven: boolean;
+    overtimeHours: number; allowanceGiven: boolean; project: string | null;
   } => {
     const day = attendanceHistory.find((h) => h.date === date);
     const record = day?.records.find((r) => r.id === employeeId);
-    if (!record) return { hadir: false, standby: false, shift: null, overtimeHours: 0, allowanceGiven: false };
+    if (!record) return { hadir: false, standby: false, shift: null, overtimeHours: 0, allowanceGiven: false, project: null };
     return {
       hadir: record.status === 'Hadir',
       standby: record.status === 'Standby',
       shift: record.shift || null,
       overtimeHours: record.overtimeHours || 0,
       allowanceGiven: !!record.allowanceGiven,
+      project: record.project || null,
     };
   };
 
   // Hitung gaji SATU HARI buat satu karyawan - ini jantung dari seluruh
-  // perhitungan payroll. Rate SELALU diambil dari master Employee saat ini
-  // (bukan snapshot per hari) - histori yang sudah di-generate jadi Invoice
-  // baru dikunci di level Invoice, bukan di level harian.
+  // perhitungan payroll. Rate diambil per PROJECT tempat dia absen hari itu
+  // (fallback ke rate default employee kalau project itu belum punya rate
+  // sendiri) - histori yang sudah di-generate jadi Invoice baru dikunci di
+  // level Invoice, bukan di level harian.
+  //
+  // CATATAN/BATASAN: satu baris di tabel ini = satu employee, jadi kalau
+  // seorang karyawan sampai absen di DUA project berbeda pada tanggal yang
+  // SAMA, cuma satu record yang kebaca (sisa dari batasan lama attendance
+  // per hari yang belum pernah didesain multi-project). Ini bukan regresi
+  // baru dari perubahan rate ini, tapi belum diperbaiki di sini.
   const computeDayPay = (employeeId: string, date: string) => {
-    const rate = getRateForDate(employeeId, date);
     const a = getAbsensi(employeeId, date);
+    const rate = getRateForDate(employeeId, date, a.project);
 
     let dailyPay = 0;
     if (a.hadir) {
@@ -352,11 +353,13 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                 harianList.map((m) => {
                   const s = computeSummary(m);
                   const emp = getEmployee(m.id);
+                  const todayStr = toDateStr(new Date());
+                  const displayRate = resolveHarianRate(emp, rateHistory, m.id, todayStr, m.project);
                   return (
                     <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
                       <td className="py-3 px-4 font-bold text-slate-800"><button onClick={() => setEmployeeDetailTarget(m.id)} className="hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{m.name}</button></td>
                       <td className="py-3 px-4 text-slate-600">{m.role}</td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-600" title="Gaji Harian Full Day - dari master Database Karyawan">{formatRupiah(emp?.dailyRate || 0)}</td>
+                      <td className="py-3 px-4 text-right font-mono text-slate-600" title={`Gaji Harian Full Day di project ${m.project} - rate khusus project ini kalau ada, kalau tidak dari rate default Database Karyawan`}>{formatRupiah(displayRate.dailyRate)}</td>
                       <td className="py-3 px-4 text-center font-bold text-emerald-600">{s.totalKehadiran}</td>
                       <td className="py-3 px-4 text-center font-bold text-blue-600">{s.totalJamOvertime}</td>
                       <td className="py-3 px-4 text-center font-bold text-amber-600">{s.totalStandbyHari}</td>
@@ -439,7 +442,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
 
             <div className="px-6 pt-4">
               <span className="text-[9px] text-blue-600 font-bold uppercase tracking-wider block mb-1.5">
-                ⓘ Rate (Gaji Harian/Standby/Overtime/Allowance) sekarang MASTER di Database Karyawan - nggak bisa diedit dari sini. Status/Shift/Overtime/Allowance diatur di menu Absensi &rarr; Kelola Absensi.
+                ⓘ Kelola rate (termasuk rate khusus per project) di tab "Rate" di bawah. Status/Shift/Overtime/Allowance harian diatur di menu Absensi &rarr; Kelola Absensi.
               </span>
             </div>
 
@@ -462,6 +465,15 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                 )}
               >
                 Kasbon
+              </button>
+              <button
+                onClick={() => setDetailTab('rate')}
+                className={cn(
+                  "px-3 py-1.5 text-[11px] font-bold rounded-t-lg border-b-2 transition-colors",
+                  detailTab === 'rate' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                )}
+              >
+                Rate
               </button>
             </div>
             <div className="border-b border-slate-100 mx-6" />
@@ -531,7 +543,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                   </table>
                   </div>
                 </div>
-              ) : (
+              ) : detailTab === 'kasbon' ? (
                 <div className="space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-end gap-3 bg-slate-50 border border-slate-100 rounded-lg px-4 py-3">
                     <div className="flex flex-col gap-1">
@@ -605,6 +617,8 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                     </table>
                   </div>
                 </div>
+              ) : (
+                <RatePeriodManager employeeId={detailEmployee.id} role={role} />
               )}
             </div>
 

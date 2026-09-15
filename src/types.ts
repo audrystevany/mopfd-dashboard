@@ -133,6 +133,9 @@ export interface SalaryHistoryEntry {
   standbyRate?: number;
   overtimeRate?: number;
   allowance?: number;
+  // null/undefined = rate DEFAULT employee ini. Terisi = rate ini KHUSUS
+  // berlaku utk employee+project ini (lihat lib/rateResolver.ts).
+  project?: string | null;
   effectiveFrom: string;       // YYYY-MM-DD
   effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
   isActive: boolean;
@@ -154,6 +157,9 @@ export interface RateHistoryEntry {
   standbyRate: number;
   overtimeRate: number;
   allowance: number;
+  // null/undefined = rate DEFAULT employee ini. Terisi = rate ini KHUSUS
+  // berlaku utk employee+project ini (lihat lib/rateResolver.ts).
+  project?: string | null;
   effectiveFrom: string;       // YYYY-MM-DD
   effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
   isActive: boolean;

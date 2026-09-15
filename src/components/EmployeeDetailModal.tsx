@@ -2,8 +2,33 @@ import React from 'react';
 import { X, ShieldAlert, HeartPulse } from 'lucide-react';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
-import { Employee, WarningLetter } from '../types';
+import { Employee, WarningLetter, Role, RateHistoryEntry, SalaryHistoryEntry } from '../types';
 import { FIT_TO_WORK_ITEM_LABELS } from './FittoWorkWidget';
+import { RatePeriodManager } from './RatePeriodManager';
+import { getActiveProjectHarianEntry, getActiveProjectBulananEntry } from '../lib/rateResolver';
+
+// Rate project-specific YANG SEDANG AKTIF (kalau ada) buat satu karyawan+
+// project, format ringkas buat ditampilkan di samping nama proyek. Kalau
+// belum ada entri khusus project itu, dianggap masih ikut rate default -
+// labelnya diambil dari rate default yang sedang aktif.
+const formatPlacementRate = (
+  employee: Pick<Employee, 'dailyRate' | 'standbyRate' | 'overtimeRate' | 'allowance' | 'basicSalary' | 'employeeType'>,
+  employeeId: string,
+  project: string,
+  rateHistory: RateHistoryEntry[],
+  salaryHistory: SalaryHistoryEntry[]
+) => {
+  if (employee.employeeType === 'Bulanan') {
+    const own = getActiveProjectBulananEntry(salaryHistory, employeeId, project);
+    const fallback = salaryHistory.find((s) => s.manpowerId === employeeId && s.project == null && s.isActive);
+    const amount = own?.amount ?? fallback?.amount ?? employee.basicSalary ?? 0;
+    return { label: `Rp ${amount.toLocaleString('id-ID')}/bln`, hasOwnRate: !!own };
+  }
+  const own = getActiveProjectHarianEntry(rateHistory, employeeId, project);
+  const fallback = rateHistory.find((r) => r.manpowerId === employeeId && r.project == null && r.isActive);
+  const dailyRate = own?.dailyRate ?? fallback?.dailyRate ?? employee.dailyRate ?? 0;
+  return { label: `Rp ${dailyRate.toLocaleString('id-ID')}/hari`, hasOwnRate: !!own };
+};
 
 // ============================================================================
 // Modal Detail Karyawan - REUSABLE, dirender SEKALI di App.tsx dan dikontrol
@@ -22,7 +47,7 @@ const statusBadgeClass = (type: string) =>
     type === "Blacklist" && "bg-slate-900 text-white border border-slate-900"
   );
 
-export function EmployeeDetailModal() {
+export function EmployeeDetailModal({ role }: { role: Role }) {
   const {
     employeeDetailTarget,
     setEmployeeDetailTarget,
@@ -179,8 +204,9 @@ export function EmployeeDetailModal() {
             </div>
           </div>
 
-          {/* Master Rate Payroll - satu-satunya tempat rate ini diedit (lewat form
-              Tambah/Edit Karyawan), nggak bisa lagi dari Atur Gaji atau Project */}
+          {/* Master Rate Payroll - ringkasan cepat, nilai efektif SAAT INI.
+              Untuk kelola periode (tambah/edit/hapus, termasuk per project),
+              lihat "Periode Rate" di bawah. */}
           {detailEmployee.employeeType === 'Harian' && (
             <div>
               <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Master Rate Payroll (Harian)</h3>
@@ -190,45 +216,13 @@ export function EmployeeDetailModal() {
                 <div><span className="text-blue-600/70">Rate Overtime / 0.5 Jam</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.overtimeRate || 0).toLocaleString('id-ID')}</span></div>
                 <div><span className="text-blue-600/70">Allowance</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.allowance || 0).toLocaleString('id-ID')}</span></div>
               </div>
-
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
-                Riwayat Rate (Terbaru &rarr; Terlama) - dipakai OTOMATIS pas hitung gaji sesuai tanggalnya
-              </span>
-              <div className="space-y-1.5">
-                {rateHistory.filter((r) => r.manpowerId === detailEmployee.id).length === 0 ? (
-                  <span className="text-[11px] text-slate-400">Belum ada riwayat rate tercatat.</span>
-                ) : (
-                  rateHistory
-                    .filter((r) => r.manpowerId === detailEmployee.id)
-                    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))
-                    .map((r) => (
-                      <div key={r.id} className="bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] text-slate-500 font-mono">{r.effectiveFrom} &rarr; {r.effectiveTo || 'sekarang'}</span>
-                          <span className={cn(
-                            "text-[9px] px-2 py-0.5 rounded font-bold uppercase",
-                            r.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
-                          )}>
-                            {r.isActive ? 'Aktif' : 'Selesai'}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
-                          <span>Harian: <b className="text-slate-800">Rp {r.dailyRate.toLocaleString('id-ID')}</b></span>
-                          <span>Standby: <b className="text-slate-800">Rp {r.standbyRate.toLocaleString('id-ID')}</b></span>
-                          <span>Overtime: <b className="text-slate-800">Rp {r.overtimeRate.toLocaleString('id-ID')}</b></span>
-                          <span>Allowance: <b className="text-slate-800">Rp {r.allowance.toLocaleString('id-ID')}</b></span>
-                        </div>
-                      </div>
-                    ))
-                )}
-              </div>
+              <RatePeriodManager employeeId={detailEmployee.id} role={role} />
             </div>
           )}
 
-          {/* Gaji Bulanan + Riwayat Gaji - histori LENGKAP, nggak pernah ketimpa.
-              Tiap kali Gaji Pokok diubah di Edit Karyawan, entri lama otomatis
-              ditutup (isi tanggal berakhirnya) dan entri baru dibuka - jadi semua
-              nominal yang pernah berlaku tetap kelihatan di sini. */}
+          {/* Gaji Bulanan - ringkasan cepat, nilai efektif SAAT INI. Untuk
+              kelola periode (tambah/edit/hapus, termasuk per project), lihat
+              "Periode Rate" di bawah. */}
           {detailEmployee.employeeType === 'Bulanan' && (
             <div>
               <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Gaji Pokok Bulanan</h3>
@@ -251,33 +245,7 @@ export function EmployeeDetailModal() {
                   <span className="text-xs font-bold text-blue-800">Rp {(detailEmployee.overtimeRate || 0).toLocaleString('id-ID')}</span>
                 </div>
               </div>
-
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Riwayat Gaji (Terbaru &rarr; Terlama)</span>
-              <div className="space-y-1.5">
-                {salaryHistory.filter((s) => s.manpowerId === detailEmployee.id).length === 0 ? (
-                  <span className="text-[11px] text-slate-400">Belum ada riwayat gaji tercatat.</span>
-                ) : (
-                  salaryHistory
-                    .filter((s) => s.manpowerId === detailEmployee.id)
-                    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))
-                    .map((s) => (
-                      <div key={s.id} className="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
-                        <div>
-                          <span className="text-xs font-bold text-slate-800 block">Rp {s.amount.toLocaleString('id-ID')} / bulan</span>
-                          <span className="text-[10px] text-slate-500 font-mono">
-                            {s.effectiveFrom} &rarr; {s.effectiveTo || 'sekarang'}
-                          </span>
-                        </div>
-                        <span className={cn(
-                          "text-[9px] px-2 py-0.5 rounded font-bold uppercase",
-                          s.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
-                        )}>
-                          {s.isActive ? 'Aktif' : 'Selesai'}
-                        </span>
-                      </div>
-                    ))
-                )}
-              </div>
+              <RatePeriodManager employeeId={detailEmployee.id} role={role} />
             </div>
           )}
 
@@ -293,12 +261,18 @@ export function EmployeeDetailModal() {
                   <span className="text-sm font-bold text-blue-800">{detailEmployee.project || '-'}</span>
                 ) : (
                   <div className="space-y-1 mt-1">
-                    {activePlacements.map((p) => (
-                      <div key={p.id} className="flex items-baseline gap-1.5">
-                        <span className="text-sm font-bold text-blue-800">{p.project}</span>
-                        <span className="text-[10px] text-blue-500">sejak {p.dateStart}</span>
-                      </div>
-                    ))}
+                    {activePlacements.map((p) => {
+                      const { label, hasOwnRate } = formatPlacementRate(detailEmployee, detailEmployee.id, p.project, rateHistory, salaryHistory);
+                      return (
+                        <div key={p.id} className="flex items-baseline gap-1.5 flex-wrap">
+                          <span className="text-sm font-bold text-blue-800">{p.project}</span>
+                          <span className="text-[10px] text-blue-500">sejak {p.dateStart}</span>
+                          <span className={cn("text-[10px] font-bold", hasOwnRate ? "text-emerald-600" : "text-blue-400")}>
+                            {label}{!hasOwnRate && ' (default)'}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -320,22 +294,28 @@ export function EmployeeDetailModal() {
               {getPlacementHistory(detailEmployee).length === 0 ? (
                 <span className="text-[11px] text-slate-400">Belum ada riwayat penempatan tercatat.</span>
               ) : (
-                getPlacementHistory(detailEmployee).map((p) => (
-                  <div key={p.id} className="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
-                    <div>
-                      <span className="text-xs font-bold text-slate-800 block">{p.project}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        {p.dateStart} &rarr; {p.dateEnd || 'sekarang'}
+                getPlacementHistory(detailEmployee).map((p) => {
+                  const { label, hasOwnRate } = formatPlacementRate(detailEmployee, detailEmployee.id, p.project, rateHistory, salaryHistory);
+                  return (
+                    <div key={p.id} className="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+                      <div>
+                        <span className="text-xs font-bold text-slate-800 block">{p.project}</span>
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          {p.dateStart} &rarr; {p.dateEnd || 'sekarang'}
+                        </span>
+                        <span className={cn("text-[10px] font-bold block", hasOwnRate ? "text-emerald-600" : "text-slate-400")}>
+                          {label}{!hasOwnRate && ' (default)'}
+                        </span>
+                      </div>
+                      <span className={cn(
+                        "text-[9px] px-2 py-0.5 rounded font-bold uppercase",
+                        p.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                      )}>
+                        {p.isActive ? 'Aktif' : 'Selesai'}
                       </span>
                     </div>
-                    <span className={cn(
-                      "text-[9px] px-2 py-0.5 rounded font-bold uppercase",
-                      p.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
-                    )}>
-                      {p.isActive ? 'Aktif' : 'Selesai'}
-                    </span>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

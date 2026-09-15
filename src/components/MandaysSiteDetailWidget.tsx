@@ -9,10 +9,12 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import { Card, CardTitle } from './Card';
+import { CurrencyInput } from './CurrencyInput';
 import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
-import { Role, Manpower, SalaryHistoryEntry, RoleHistoryEntry } from '../types';
+import { Role, Manpower, SalaryHistoryEntry, RateHistoryEntry, RoleHistoryEntry, ProjectPlacementEntry } from '../types';
+import { getActiveDefaultHarianEntry, getActiveDefaultBulananEntry, getActiveProjectHarianEntry, getActiveProjectBulananEntry } from '../lib/rateResolver';
 
 // ============================================================================
 // DATA LAYER
@@ -231,7 +233,7 @@ export function MandaysSiteDetailWidget({
   projectName: string;
   onBack: () => void;
 }) {
-  const { manpowerList, employees, setEmployees, setManpowerList, setSalaryHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, setEmployeeDetailTarget } = useAppContext();
+  const { manpowerList, employees, setEmployees, setManpowerList, salaryHistory, setSalaryHistory, rateHistory, setRateHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, setEmployeeDetailTarget } = useAppContext();
 
   const roster: RosterPerson[] = useMemo(() => {
     // FIX: sebelumnya roster (dan headcount) diambil dari manpowerList.project,
@@ -278,8 +280,34 @@ export function MandaysSiteDetailWidget({
   const [addEmployeeId, setAddEmployeeId] = useState('');
   const [addPickerOpen, setAddPickerOpen] = useState(false);
   const [addRole, setAddRole] = useState(refRoles[0] || 'Teknisi Lapangan');
-  // Rate (Gaji Harian/Standby/Overtime/Allowance/Gaji Pokok) TIDAK diinput manual
-  // lagi di sini - diambil langsung dari master Employee (Database Karyawan).
+  // Rate KHUSUS project ini - opsional. Diprefill dari rate DEFAULT yang
+  // sedang aktif (Riwayat Rate/Riwayat Gaji dgn project=null), atau dari
+  // master Employee kalau belum ada histori sama sekali - tapi tetap bisa
+  // diedit karena rate karyawan ini BISA beda per project.
+  const [addDailyRate, setAddDailyRate] = useState('');
+  const [addStandbyRate, setAddStandbyRate] = useState('');
+  const [addOvertimeRate, setAddOvertimeRate] = useState('');
+  const [addAllowance, setAddAllowance] = useState('');
+  const [addBasicSalary, setAddBasicSalary] = useState('');
+
+  // Setiap kali karyawan yang dipilih di form "Tambah ke Proyek" berubah,
+  // prefill ulang input rate-nya dari rate DEFAULT yang sedang aktif (atau
+  // master Employee kalau belum ada histori) - bukan dipaksa/di-set diam-diam,
+  // user tetap bisa mengubahnya sebelum simpan.
+  useEffect(() => {
+    const selectedEmp = employees.find((e) => e.id === addEmployeeId);
+    if (!selectedEmp) {
+      setAddDailyRate(''); setAddStandbyRate(''); setAddOvertimeRate(''); setAddAllowance(''); setAddBasicSalary('');
+      return;
+    }
+    const defaultRate = getActiveDefaultHarianEntry(rateHistory, selectedEmp.id);
+    const defaultSalary = getActiveDefaultBulananEntry(salaryHistory, selectedEmp.id);
+    setAddDailyRate(String(defaultRate?.dailyRate ?? selectedEmp.dailyRate ?? 0));
+    setAddStandbyRate(String(defaultRate?.standbyRate ?? selectedEmp.standbyRate ?? 0));
+    setAddOvertimeRate(String(defaultRate?.overtimeRate ?? selectedEmp.overtimeRate ?? 0));
+    setAddAllowance(String(defaultRate?.allowance ?? selectedEmp.allowance ?? 0));
+    setAddBasicSalary(String(defaultSalary?.amount ?? selectedEmp.basicSalary ?? 0));
+  }, [addEmployeeId, employees]);
 
   // Karyawan yang bisa ditambahkan ke proyek ini = SEMUA karyawan, KECUALI
   // yang penempatan aktifnya SUDAH ada di proyek ini juga. Yang lagi aktif
@@ -455,7 +483,8 @@ export function MandaysSiteDetailWidget({
     // proyek karyawan (dipakai buat roster & headcount per proyek). Guard:
     // cuma bikin kalau BELUM ada entri aktif buat kombinasi karyawan+proyek
     // ini, biar nggak numpuk duplikat kalau ditambahin berkali-kali buat
-    // orang yang sama.
+    // orang yang sama. Placement TIDAK menyimpan rate apapun - itu sekarang
+    // di Riwayat Rate/Riwayat Gaji (lihat blok di bawah).
     //
     // CATATAN: sebelumnya di sini penempatan aktif karyawan di proyek LAIN
     // otomatis DITUTUP tiap kali dia ditambah ke proyek baru (dianggap
@@ -468,17 +497,15 @@ export function MandaysSiteDetailWidget({
     );
     const placementEntryId = `PLC-${emp.id}-${Date.now()}`;
     if (!alreadyActivePlacement) {
-      setProjectHistory((prev) => [
-        {
-          id: placementEntryId,
-          manpowerId: emp.id,
-          project: projectName,
-          dateStart: TODAY_STR,
-          dateEnd: null,
-          isActive: true,
-        },
-        ...prev,
-      ]);
+      const newPlacement: ProjectPlacementEntry = {
+        id: placementEntryId,
+        manpowerId: emp.id,
+        project: projectName,
+        dateStart: TODAY_STR,
+        dateEnd: null,
+        isActive: true,
+      };
+      setProjectHistory((prev) => [newPlacement, ...prev]);
       api.post('/api/project-placements', {
         entryId: placementEntryId,
         employeeId: emp.id,
@@ -487,6 +514,85 @@ export function MandaysSiteDetailWidget({
         dateEnd: null,
         isActive: true,
       }).catch((err) => console.error('Gagal simpan Riwayat Penempatan genesis ke backend:', err));
+    }
+
+    // Rate KHUSUS project ini - dibuat sebagai baris BARU di Riwayat Rate
+    // (Harian) / Riwayat Gaji (Bulanan) yang SUDAH ADA, dibedakan lewat field
+    // `project`. Nilai yang beneran diketik/dikonfirmasi user di form (sudah
+    // diprefill dari rate default, tapi bisa diedit). SAMA SEKALI TIDAK
+    // menyentuh histori default (project=null) - itu tetap jalan sendiri,
+    // independen. Guard: cuma bikin kalau BELUM ada entri project-specific
+    // aktif utk kombinasi ini, biar nggak numpuk duplikat.
+    if (emp.employeeType === 'Harian') {
+      const alreadyHasProjectRate = !!getActiveProjectHarianEntry(rateHistory, emp.id, projectName);
+      if (!alreadyHasProjectRate) {
+        const rateEntryId = `RATE-${emp.id}-${projectName}-${Date.now()}`;
+        const newRate: RateHistoryEntry = {
+          id: rateEntryId,
+          manpowerId: emp.id,
+          dailyRate: Number(addDailyRate) || 0,
+          standbyRate: Number(addStandbyRate) || 0,
+          overtimeRate: Number(addOvertimeRate) || 0,
+          allowance: Number(addAllowance) || 0,
+          project: projectName,
+          effectiveFrom: TODAY_STR,
+          effectiveTo: null,
+          isActive: true,
+          changedBy: role,
+          changedAt: new Date().toISOString(),
+        };
+        setRateHistory((prev) => [newRate, ...prev]);
+        api.post('/api/rate-history', {
+          entryId: rateEntryId,
+          employeeId: emp.id,
+          dailyRate: newRate.dailyRate,
+          standbyRate: newRate.standbyRate,
+          overtimeRate: newRate.overtimeRate,
+          allowance: newRate.allowance,
+          project: projectName,
+          effectiveFrom: TODAY_STR,
+          effectiveTo: null,
+          isActive: true,
+          changedBy: role,
+          changedAt: newRate.changedAt,
+        }).catch((err) => console.error('Gagal simpan rate khusus project ke backend:', err));
+      }
+    } else if (emp.employeeType === 'Bulanan') {
+      const alreadyHasProjectSalary = !!getActiveProjectBulananEntry(salaryHistory, emp.id, projectName);
+      if (!alreadyHasProjectSalary) {
+        const salaryEntryId = `SAL-${emp.id}-${projectName}-${Date.now()}`;
+        const newSalary: SalaryHistoryEntry = {
+          id: salaryEntryId,
+          manpowerId: emp.id,
+          amount: Number(addBasicSalary) || 0,
+          standbyRate: Number(addStandbyRate) || 0,
+          overtimeRate: Number(addOvertimeRate) || 0,
+          allowance: Number(addAllowance) || 0,
+          project: projectName,
+          effectiveFrom: TODAY_STR,
+          effectiveTo: null,
+          isActive: true,
+          reason: `Rate khusus proyek ${projectName} saat ditambahkan dari Rekap Mandays`,
+          changedBy: role,
+          changedAt: new Date().toISOString(),
+        };
+        setSalaryHistory((prev) => [newSalary, ...prev]);
+        api.post('/api/salary-history', {
+          entryId: salaryEntryId,
+          employeeId: emp.id,
+          amount: newSalary.amount,
+          standbyRate: newSalary.standbyRate,
+          overtimeRate: newSalary.overtimeRate,
+          allowance: newSalary.allowance,
+          project: projectName,
+          effectiveFrom: TODAY_STR,
+          effectiveTo: null,
+          isActive: true,
+          reason: newSalary.reason,
+          changedBy: role,
+          changedAt: newSalary.changedAt,
+        }).catch((err) => console.error('Gagal simpan gaji khusus project ke backend:', err));
+      }
     }
 
     // Genesis Riwayat Jabatan, sama alasannya seperti Riwayat Penempatan Proyek di atas.
@@ -878,7 +984,7 @@ export function MandaysSiteDetailWidget({
                   if (asal && asal !== projectName) {
                     return (
                       <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-[11px] text-blue-700 mb-2">
-                        ℹ️ Karyawan ini sedang bertugas di <b>{asal}</b>. Kalau disimpan, penugasannya di sana otomatis ditutup dan dipindahkan ke proyek ini.
+                        ℹ️ Karyawan ini juga sedang bertugas di <b>{asal}</b>. Menyimpan di sini akan MENAMBAH penugasan aktif di proyek ini, bukan memindahkan - penugasannya di {asal} tetap aktif.
                       </div>
                     );
                   }
@@ -897,16 +1003,35 @@ export function MandaysSiteDetailWidget({
                   return (
                     <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
                       <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
-                        Rate Payroll ({selectedEmp.employeeType}) - dari Database Karyawan
+                        Rate Payroll ({selectedEmp.employeeType}) khusus proyek ini - awalnya diisi dari rate default yang aktif, boleh diubah
                       </span>
                       {selectedEmp.employeeType === 'Bulanan' ? (
-                        <span className="text-xs font-bold text-slate-800">Gaji Pokok: Rp {(selectedEmp.basicSalary || 0).toLocaleString('id-ID')}</span>
+                        <div>
+                          <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Gaji Pokok</label>
+                          <CurrencyInput
+                            value={addBasicSalary}
+                            onChange={setAddBasicSalary}
+                            className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          />
+                        </div>
                       ) : (
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <span>Gaji Harian: <b>Rp {(selectedEmp.dailyRate || 0).toLocaleString('id-ID')}</b></span>
-                          <span>Standby: <b>Rp {(selectedEmp.standbyRate || 0).toLocaleString('id-ID')}</b></span>
-                          <span>Overtime/0.5j: <b>Rp {(selectedEmp.overtimeRate || 0).toLocaleString('id-ID')}</b></span>
-                          <span>Allowance: <b>Rp {(selectedEmp.allowance || 0).toLocaleString('id-ID')}</b></span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Gaji Harian</label>
+                            <CurrencyInput value={addDailyRate} onChange={setAddDailyRate} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Standby</label>
+                            <CurrencyInput value={addStandbyRate} onChange={setAddStandbyRate} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Overtime / 0.5 Jam</label>
+                            <CurrencyInput value={addOvertimeRate} onChange={setAddOvertimeRate} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Allowance</label>
+                            <CurrencyInput value={addAllowance} onChange={setAddAllowance} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                          </div>
                         </div>
                       )}
                     </div>
