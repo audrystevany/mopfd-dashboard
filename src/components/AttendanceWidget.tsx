@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { 
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip
 } from 'recharts';
@@ -14,6 +14,10 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role, Manpower, WarningLetter } from '../types';
 import { STATUS_COLORS, COLORS } from './constants';
+import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
+import html2canvas from 'html2canvas-pro';
+import jsPDF from 'jspdf';
+import { FileDown } from 'lucide-react';
 
 // ============================================================================
 // Payroll period helpers: periode gajian TETAP tanggal 12-25 dan 26-11 (bulan
@@ -451,14 +455,14 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // kayak "Kelola Absensi" (getRosterForDate) - semua anggota proyek hari
   // itu SELALU kehitung di Total, terlepas dari status Hadir/Tidak
   // Hadir/dll-nya (itu bedanya cuma di kolom status, bukan di Total).
-  const periodDatesSummary = selectedProject ? period.dates.map(date => {
+  const periodDatesSummary = useMemo(() => selectedProject ? period.dates.map(date => {
     const recs = getRosterForDate(date);
     const hadir = recs.filter(r => r.status === 'Hadir').length;
     const standby = recs.filter(r => r.status === 'Standby').length;
     const cuti = recs.filter(r => r.status === 'Cuti').length;
     const tidakHadir = recs.filter(r => r.status === 'Tidak Hadir').length;
     return { date, total: recs.length, hadir, standby, cuti, tidakHadir };
-  }) : [];
+  }) : [], [selectedProject, period.dates, projectMemberIds, history]);
 
   // Rekap Absensi: kumpulkan seluruh karyawan (Harian & Bulanan) yang punya data di periode ini.
   // Dikelompokkan berdasarkan ID + JENIS (bukan cuma ID) - soalnya secara teori 1 orang yang sama
@@ -484,56 +488,24 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setKasbonDraft('');
   };
 
-  // Rate yang berlaku PADA tanggal tertentu - dibaca dari Riwayat Rate, sama
-  // kayak di Gaji Harian & Kasbon, biar histori lama nggak ikut berubah kalau
-  // rate master diedit belakangan.
-  const getRateForDate = (employeeId: string, date: string) => {
-    const entry = rateHistory.find(
-      r => r.manpowerId === employeeId && r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date)
-    );
-    if (entry) return entry;
-    const emp = employees.find(x => x.id === employeeId);
-    return {
-      dailyRate: emp?.dailyRate || 0,
-      standbyRate: emp?.standbyRate || 0,
-      overtimeRate: emp?.overtimeRate || 0,
-      allowance: emp?.allowance || 0,
-    };
-  };
+  // Rate yang berlaku PADA tanggal tertentu, UNTUK PROJECT INI - lewat
+  // resolver bareng (src/lib/rateResolver.ts) supaya konsisten dengan Gaji
+  // Harian & Kasbon dan tab Rate di Detail Karyawan. PERBAIKAN PENTING: dulu
+  // di sini rate SELALU diambil dari histori DEFAULT (project null), padahal
+  // rekap ini sudah di-scope per project (`selectedProject`) - jadi rate
+  // khusus project yang sudah diisi di tab Rate TIDAK PERNAH kepakai di
+  // rekap ini, selalu balik ke default. Sekarang project-nya ikut dioper.
+  const getRateForDate = (employeeId: string, date: string) =>
+    resolveHarianRate(employees.find(x => x.id === employeeId), rateHistory, employeeId, date, selectedProject);
 
-  // Sama kayak getRateForDate di atas, tapi buat karyawan BULANAN - dibaca
-  // dari Riwayat Gaji (salaryHistory), bukan rate master Employee yang LIVE.
-  // Ini yang bikin rekap bulan lama nggak ikut berubah kalau gaji
-  // pokok/standby/overtime/allowance karyawan Bulanan diedit belakangan.
+  // Sama kayak di atas tapi buat karyawan BULANAN - juga sekarang project-aware.
   const getSalaryRateForDate = (employeeId: string, date: string) => {
-    const entry = salaryHistory.find(
-      s => s.manpowerId === employeeId && s.effectiveFrom <= date && (s.effectiveTo === null || s.effectiveTo >= date)
-    );
     const emp = employees.find(x => x.id === employeeId);
-    if (entry) {
-      // Baris Riwayat Gaji LAMA (dibuat sebelum standbyRate/overtimeRate/
-      // allowance ada di tabel ini) nyimpen ketiganya sebagai 0 default -
-      // padahal master Employee udah keisi. Kalau ketiganya kebetulan 0
-      // BARENGAN, anggap itu baris lama yang belum kesentuh, pakai punya
-      // master aja buat 3 field itu (amount/gaji pokok tetap dari histori,
-      // itu emang selalu keisi eksplisit).
-      const legacyUnset = entry.standbyRate === 0 && entry.overtimeRate === 0 && entry.allowance === 0;
-      return {
-        basicSalary: entry.amount,
-        standbyRate: legacyUnset ? (emp?.standbyRate || 0) : (entry.standbyRate || 0),
-        overtimeRate: legacyUnset ? (emp?.overtimeRate || 0) : (entry.overtimeRate || 0),
-        allowance: legacyUnset ? (emp?.allowance || 0) : (entry.allowance || 0),
-      };
-    }
-    return {
-      basicSalary: emp?.basicSalary || 0,
-      standbyRate: emp?.standbyRate || 0,
-      overtimeRate: emp?.overtimeRate || 0,
-      allowance: emp?.allowance || 0,
-    };
+    const r = resolveBulananRate(emp, salaryHistory, employeeId, date.slice(0, 7), selectedProject);
+    return { basicSalary: r.amount, standbyRate: r.standbyRate, overtimeRate: r.overtimeRate, allowance: r.allowance };
   };
 
-  const rekapEmployees = (() => {
+  const rekapEmployees = useMemo(() => {
     if (!selectedProject) return [];
     const map = new Map<string, {
       groupKey: string; id: string; name: string; role: string; employeeType: 'Harian' | 'Bulanan';
@@ -613,7 +585,68 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name) || a.employeeType.localeCompare(b.employeeType));
-  })();
+  }, [selectedProject, history, period.dates, employees, rateHistory, salaryHistory, kasbonMap]);
+
+  const rekapList = useMemo(() => rekapEmployees.filter(e => e.employeeType === rekapType), [rekapEmployees, rekapType]);
+
+  // '' = Semua karyawan; kalau diisi, PDF cuma dicetak buat 1 orang itu
+  // (dicocokkan lewat groupKey, karena id doang bisa nabrak Harian/Bulanan
+  // punya orang yang sama).
+  const [pdfEmployeeKey, setPdfEmployeeKey] = useState('');
+  const [pdfEmployeeSearch, setPdfEmployeeSearch] = useState('');
+  const [pdfPickerOpen, setPdfPickerOpen] = useState(false);
+  const pdfSearchResults = useMemo(
+    () => rekapList.filter((e) => e.name.toLowerCase().includes(pdfEmployeeSearch.toLowerCase())),
+    [rekapList, pdfEmployeeSearch]
+  );
+
+  // ---- Cetak Rekap Absensi & Gaji jadi PDF - langsung dari project & periode
+  // yang lagi aktif dilihat di layar ini (nggak perlu pilih ulang). ----
+  const [isGeneratingRekapPdf, setIsGeneratingRekapPdf] = useState(false);
+  const rekapPdfRef = useRef<HTMLDivElement>(null);
+
+  const pdfRekapList = useMemo(
+    () => pdfEmployeeKey ? rekapList.filter(e => e.groupKey === pdfEmployeeKey) : rekapList,
+    [rekapList, pdfEmployeeKey]
+  );
+
+  const handleDownloadRekapPdf = async () => {
+    if (!rekapPdfRef.current) return;
+    setIsGeneratingRekapPdf(true);
+    try {
+      if ((document as any).fonts?.ready) await (document as any).fonts.ready;
+      const canvas = await html2canvas(rekapPdfRef.current, {
+        scale: 2, useCORS: true, backgroundColor: '#ffffff',
+        windowWidth: rekapPdfRef.current.scrollWidth, windowHeight: rekapPdfRef.current.scrollHeight,
+      });
+      const img = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pageWidth = 210;
+      const pageHeight = 297;
+      const imgHeight = (canvas.height * pageWidth) / canvas.width;
+      if (imgHeight <= pageHeight) {
+        pdf.addImage(img, 'PNG', 0, 0, pageWidth, imgHeight);
+      } else {
+        let heightLeft = imgHeight;
+        let position = 0;
+        pdf.addImage(img, 'PNG', 0, position, pageWidth, imgHeight);
+        heightLeft -= pageHeight;
+        while (heightLeft > 0) {
+          position = heightLeft - imgHeight;
+          pdf.addPage();
+          pdf.addImage(img, 'PNG', 0, position, pageWidth, imgHeight);
+          heightLeft -= pageHeight;
+        }
+      }
+      const namaBagian = pdfEmployeeKey ? (pdfRekapList[0]?.name || 'Karyawan') : 'Semua-Karyawan';
+      pdf.save(`Rekap-Absensi-${rekapType}-${selectedProject}-${period.key}-${namaBagian}.pdf`);
+    } catch (err) {
+      console.error('Gagal membuat PDF rekap absensi:', err);
+      alert('Gagal membuat PDF. Buka console browser (F12) untuk detail errornya.');
+    } finally {
+      setIsGeneratingRekapPdf(false);
+    }
+  };
 
   if (!detailed) {
     return (
@@ -1046,27 +1079,75 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             /* ================= Tab Rekap Absensi: ringkasan per karyawan ================= */
             <div className="space-y-4">
               {/* Toggle Rekap Harian / Bulanan */}
-              <div className="flex items-center bg-slate-100 rounded-lg p-1 w-fit">
-                <button
-                  type="button"
-                  onClick={() => { setRekapType('Harian'); setExpandedRekapId(null); }}
-                  className={cn(
-                    "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
-                    rekapType === 'Harian' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                  )}
-                >
-                  Rekap Harian
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setRekapType('Bulanan'); setExpandedRekapId(null); }}
-                  className={cn(
-                    "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
-                    rekapType === 'Bulanan' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                  )}
-                >
-                  Rekap Bulanan
-                </button>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center bg-slate-100 rounded-lg p-1 w-fit">
+                  <button
+                    type="button"
+                    onClick={() => { setRekapType('Harian'); setExpandedRekapId(null); setPdfEmployeeKey(''); setPdfEmployeeSearch(''); }}
+                    className={cn(
+                      "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
+                      rekapType === 'Harian' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                    )}
+                  >
+                    Rekap Harian
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setRekapType('Bulanan'); setExpandedRekapId(null); setPdfEmployeeKey(''); setPdfEmployeeSearch(''); }}
+                    className={cn(
+                      "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
+                      rekapType === 'Bulanan' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                    )}
+                  >
+                    Rekap Bulanan
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Cari nama... (kosongkan = Semua)"
+                      value={pdfEmployeeSearch}
+                      onChange={(e) => { setPdfEmployeeSearch(e.target.value); setPdfEmployeeKey(''); setPdfPickerOpen(true); }}
+                      onFocus={() => setPdfPickerOpen(true)}
+                      onBlur={() => setTimeout(() => setPdfPickerOpen(false), 150)}
+                      className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none w-48"
+                    />
+                    {pdfPickerOpen && (
+                      <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                        <button
+                          type="button"
+                          onMouseDown={() => { setPdfEmployeeKey(''); setPdfEmployeeSearch(''); setPdfPickerOpen(false); }}
+                          className={cn("w-full text-left px-3 py-2 text-xs hover:bg-blue-50 transition-colors font-bold", !pdfEmployeeKey ? "bg-blue-50 text-blue-700" : "text-slate-700")}
+                        >
+                          Semua Karyawan
+                        </button>
+                        {pdfSearchResults.length === 0 ? (
+                          <p className="text-[10px] text-slate-400 px-3 py-2">Nggak ketemu nama itu di rekap ini.</p>
+                        ) : (
+                          pdfSearchResults.map((e) => (
+                            <button
+                              type="button"
+                              key={e.groupKey}
+                              onMouseDown={() => { setPdfEmployeeKey(e.groupKey); setPdfEmployeeSearch(e.name); setPdfPickerOpen(false); }}
+                              className={cn("w-full text-left px-3 py-2 text-xs hover:bg-blue-50 transition-colors", pdfEmployeeKey === e.groupKey ? "bg-blue-50 font-bold text-blue-700" : "text-slate-700")}
+                            >
+                              {e.name} <span className="text-slate-400">- {e.role}</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadRekapPdf}
+                    disabled={pdfRekapList.length === 0 || isGeneratingRekapPdf}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50 disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-white text-slate-700 hover:text-blue-700 text-xs font-bold rounded-lg transition-colors shadow-sm"
+                  >
+                    <FileDown className="w-3.5 h-3.5" /> {isGeneratingRekapPdf ? 'Membuat PDF...' : 'Cetak PDF'}
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto border border-slate-100 rounded-xl">
@@ -1261,6 +1342,69 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             </div>
           )}
         </Card>
+      )}
+
+      {/* Template PDF Rekap Absensi - dirender di luar layar (bukan
+          display:none, biar html2canvas tetap bisa ngukur & nge-capture
+          layout-nya), ngikutin project/periode/tab yang lagi aktif. */}
+      {selectedProject && (
+        <div style={{ position: 'fixed', top: 0, left: '-99999px', width: '780px' }}>
+          <div ref={rekapPdfRef} className="bg-white p-8" style={{ fontFamily: 'sans-serif' }}>
+            <div className="text-center mb-6 pb-4 border-b-2 border-slate-800">
+              <h1 className="text-lg font-bold text-slate-900">REKAP ABSENSI & GAJI {rekapType.toUpperCase()}</h1>
+              <p className="text-xs text-slate-600 mt-1">Project: <b>{selectedProject}</b></p>
+              <p className="text-xs text-slate-600">Periode: <b>{period.label}</b></p>
+              <p className="text-[10px] text-slate-400 mt-1">Dicetak pada {toDateStr(new Date())}</p>
+            </div>
+
+            {pdfRekapList.map((e) => (
+              <div key={e.groupKey} className="mb-6" style={{ breakInside: 'avoid' }}>
+                <h3 className="text-xs font-bold text-slate-800 bg-slate-100 px-2 py-1.5 rounded">{e.name} <span className="font-normal text-slate-500">- {e.role} ({e.employeeType})</span></h3>
+                <table className="w-full text-[10px] mt-1.5">
+                  <thead>
+                    <tr className="border-b border-slate-300 text-slate-500">
+                      <th className="text-left py-1 font-bold uppercase">Tanggal</th>
+                      <th className="text-left py-1 font-bold uppercase">Shift</th>
+                      <th className="text-left py-1 font-bold uppercase">Status</th>
+                      <th className="text-right py-1 font-bold uppercase">Overtime (Jam)</th>
+                      <th className="text-center py-1 font-bold uppercase">Allowance</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {e.records.map((r) => (
+                      <tr key={r.date} className="border-b border-slate-100">
+                        <td className="py-1 text-slate-700">{r.date}</td>
+                        <td className="py-1 text-slate-700">{r.shift || '-'}</td>
+                        <td className="py-1 text-slate-700">{r.status}</td>
+                        <td className="py-1 text-right text-slate-700">{r.overtimeHours || 0}</td>
+                        <td className="py-1 text-center text-slate-700">{r.allowanceGiven ? 'Ya' : '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <table className="w-full text-[10px] mt-1.5 border-t-2 border-slate-400">
+                  <tbody>
+                    <tr className="font-bold">
+                      <td className="py-1.5 text-slate-800">{e.employeeType === 'Bulanan' ? 'Gaji Pokok' : 'Gaji Harian'}: {formatRp(e.gajiHarian)}</td>
+                      <td className="py-1.5 text-slate-800 text-right">Standby: {formatRp(e.gajiStandby)}</td>
+                      <td className="py-1.5 text-slate-800 text-right">Overtime: {formatRp(e.gajiOvertime)}</td>
+                      <td className="py-1.5 text-slate-800 text-right">Allowance: {formatRp(e.gajiAllowance)}</td>
+                      <td className="py-1.5 text-rose-700 text-right">Kasbon: -{formatRp(e.kasbon)}</td>
+                      <td className="py-1.5 text-blue-700 text-right">Total Bersih: {formatRp(e.totalBersih)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ))}
+
+            <div className="mt-4 pt-3 border-t-2 border-slate-800 flex justify-between items-center">
+              <span className="text-xs font-bold text-slate-800">TOTAL KESELURUHAN ({pdfRekapList.length} karyawan)</span>
+              <span className="text-sm font-bold text-blue-700">
+                {formatRp(pdfRekapList.reduce((s, e) => s + e.totalBersih, 0))}
+              </span>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

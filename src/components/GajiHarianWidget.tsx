@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import {
-  ChevronLeft, ChevronRight, X, Plus, Trash2, Wallet, Clock, ShieldCheck, Receipt
+  ChevronLeft, ChevronRight, X, Plus, Trash2, Wallet, Clock, ShieldCheck, Receipt, FileDown
 } from 'lucide-react';
+import html2canvas from 'html2canvas-pro';
+import jsPDF from 'jspdf';
 import { Card, CardTitle } from './Card';
 import { CurrencyInput } from './CurrencyInput';
 import { RatePeriodManager } from './RatePeriodManager';
@@ -13,11 +15,9 @@ import { resolveHarianRate } from '../lib/rateResolver';
 
 // ============================================================================
 // Gaji Harian & Kasbon - KHUSUS karyawan Harian (bayaran mingguan).
-// Variabel: Gaji Harian, Standby, Overtime, Allowance - SEMUA rate-nya
-// (master) diambil dari Database Karyawan (Employee.dailyRate/standbyRate/
-// overtimeRate/allowance). Rate TIDAK BISA diedit dari sini, dari Atur Gaji,
-// atau dari Project manapun - satu-satunya tempat ubah rate adalah Database
-// Karyawan.
+// Variabel: Gaji Harian, Standby, Overtime, Allowance - rate diambil dari
+// Riwayat Rate (RateHistoryEntry), bisa beda per project (lihat tab "Rate"
+// di detail karyawan), fallback ke rate default/master di Database Karyawan.
 //
 // Formula per hari:
 // - Gaji Harian dihitung KALAU status Hadir. Shift Pagi & Siang (Full Day)
@@ -79,6 +79,110 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   const weekLabel = `${weekDates[0]} s/d ${weekDates[6]}`;
 
   const [kasbonData, setKasbonData] = useState<Record<string, KasbonEntry[]>>({});
+
+  // ---- Cetak Rekap Absensi & Gaji (PDF) ----
+  // Filter bebas: pilih Project (wajib, karena rate & keanggotaan proyek
+  // ditentukan per project), Periode (bebas, nggak harus minggu yang lagi
+  // dilihat di tabel atas), dan Karyawan ("Semua" = semua yang tercatat
+  // hadir/standby di project itu selama periode itu, atau satu nama spesifik).
+  const [showPdfPanel, setShowPdfPanel] = useState(false);
+  const [pdfProject, setPdfProject] = useState('');
+  const [pdfFrom, setPdfFrom] = useState('');
+  const [pdfTo, setPdfTo] = useState('');
+  const [pdfEmployeeId, setPdfEmployeeId] = useState(''); // '' = semua
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const pdfPreviewRef = useRef<HTMLDivElement>(null);
+
+  const pdfDateRange = useMemo(() => {
+    if (!pdfFrom || !pdfTo || pdfTo < pdfFrom) return [] as string[];
+    const dates: string[] = [];
+    let cursor = new Date(pdfFrom + 'T00:00:00');
+    const end = new Date(pdfTo + 'T00:00:00');
+    while (cursor <= end) {
+      dates.push(toDateStr(cursor));
+      cursor = addDays(cursor, 1);
+    }
+    return dates;
+  }, [pdfFrom, pdfTo]);
+
+  // Karyawan yang PUNYA record absensi di project itu, di periode itu -
+  // "Semua" di sini artinya semua yang beneran tercatat, bukan semua
+  // karyawan Harian di perusahaan (banyak yang nggak relevan sama project ini).
+  const pdfEligibleEmployees = useMemo(() => {
+    if (!pdfProject || pdfDateRange.length === 0) return [] as Manpower[];
+    const idsInProject = new Set<string>();
+    pdfDateRange.forEach((d) => {
+      const day = attendanceHistory.find((h) => h.date === d);
+      day?.records.forEach((r) => { if (r.project === pdfProject) idsInProject.add(r.id); });
+    });
+    return harianList.filter((m) => idsInProject.has(m.id));
+  }, [pdfProject, pdfDateRange, attendanceHistory, harianList]);
+
+  // Sama kayak computeDayPay, tapi DIPAKSA scoped ke SATU project - ambil
+  // record absensi yang project-nya PERSIS project ini (bukan "record
+  // pertama yang ketemu utk tanggal itu"). Dipakai khusus di rekap PDF biar
+  // rekap per-project nggak salah ambil hari yang sebenernya punya karyawan
+  // itu di project lain (kasus jarang: kerja di 2 project hari yang sama).
+  const computeDayPayForProject = (employeeId: string, date: string, project: string) => {
+    const day = attendanceHistory.find((h) => h.date === date);
+    const record = day?.records.find((r) => r.id === employeeId && r.project === project);
+    if (!record) return null;
+    const rate = getRateForDate(employeeId, date, project);
+    const hadir = record.status === 'Hadir';
+    const standby = record.status === 'Standby';
+    const shift = record.shift || null;
+    const overtimeHours = record.overtimeHours || 0;
+    const allowanceGiven = !!record.allowanceGiven;
+
+    let dailyPay = 0;
+    if (hadir) {
+      const pct = shift === 'Pagi & Siang' ? 1 : (shift === 'Pagi' || shift === 'Siang') ? 0.5 : 0;
+      dailyPay = (rate.dailyRate || 0) * pct;
+    }
+    const standbyPay = standby ? (rate.standbyRate || 0) : 0;
+    const overtimePay = (hadir || standby) && overtimeHours > 0 ? (overtimeHours / 0.5) * (rate.overtimeRate || 0) : 0;
+    const allowancePay = (hadir || standby) && allowanceGiven ? (rate.allowance || 0) : 0;
+    return { hadir, standby, shift, overtimeHours, allowanceGiven, dailyPay, standbyPay, overtimePay, allowancePay, total: dailyPay + standbyPay + overtimePay + allowancePay };
+  };
+
+  const handleGeneratePdf = async () => {
+    if (!pdfPreviewRef.current) return;
+    setIsGeneratingPdf(true);
+    try {
+      if ((document as any).fonts?.ready) await (document as any).fonts.ready;
+      const canvas = await html2canvas(pdfPreviewRef.current, {
+        scale: 2, useCORS: true, backgroundColor: '#ffffff',
+        windowWidth: pdfPreviewRef.current.scrollWidth, windowHeight: pdfPreviewRef.current.scrollHeight,
+      });
+      const img = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pageWidth = 210;
+      const pageHeight = 297;
+      const imgHeight = (canvas.height * pageWidth) / canvas.width;
+      if (imgHeight <= pageHeight) {
+        pdf.addImage(img, 'PNG', 0, 0, pageWidth, imgHeight);
+      } else {
+        let heightLeft = imgHeight;
+        let position = 0;
+        pdf.addImage(img, 'PNG', 0, position, pageWidth, imgHeight);
+        heightLeft -= pageHeight;
+        while (heightLeft > 0) {
+          position = heightLeft - imgHeight;
+          pdf.addPage();
+          pdf.addImage(img, 'PNG', 0, position, pageWidth, imgHeight);
+          heightLeft -= pageHeight;
+        }
+      }
+      const namaBagian = pdfEmployeeId ? (harianList.find((m) => m.id === pdfEmployeeId)?.name || 'Karyawan') : 'Semua-Karyawan';
+      pdf.save(`Rekap-Absensi-${pdfProject}-${pdfFrom}_${pdfTo}-${namaBagian}.pdf`);
+      setShowPdfPanel(false);
+    } catch (err) {
+      console.error('Gagal membuat PDF rekap absensi:', err);
+      alert('Gagal membuat PDF. Buka console browser (F12) untuk detail errornya.');
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
 
   const [detailEmployeeId, setDetailEmployeeId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'absensi' | 'kasbon' | 'rate'>('absensi');
@@ -278,6 +382,12 @@ export function GajiHarianWidget({ role }: { role: Role }) {
               title="Lompat ke minggu lain"
             />
           </div>
+          <button
+            onClick={() => { setPdfProject(availableProjects[0] || ''); setPdfFrom(weekDates[0]); setPdfTo(weekDates[6]); setPdfEmployeeId(''); setShowPdfPanel(true); }}
+            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+          >
+            <FileDown className="w-3.5 h-3.5" /> Cetak Rekap PDF
+          </button>
         </div>
       </Card>
 
@@ -648,6 +758,136 @@ export function GajiHarianWidget({ role }: { role: Role }) {
                 );
               })()}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Panel filter Cetak Rekap PDF */}
+      {showPdfPanel && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+            <div className="flex items-center justify-between p-5 border-b border-slate-100">
+              <h3 className="font-bold text-slate-800 flex items-center gap-2"><FileDown className="w-4 h-4 text-blue-500" /> Cetak Rekap Absensi (PDF)</h3>
+              <button onClick={() => setShowPdfPanel(false)} className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Project</label>
+                <select value={pdfProject} onChange={(e) => { setPdfProject(e.target.value); setPdfEmployeeId(''); }} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                  <option value="">- Pilih Project -</option>
+                  {availableProjects.map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Dari</label>
+                  <input type="date" value={pdfFrom} onChange={(e) => setPdfFrom(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Sampai</label>
+                  <input type="date" value={pdfTo} onChange={(e) => setPdfTo(e.target.value)} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Karyawan</label>
+                <select value={pdfEmployeeId} onChange={(e) => setPdfEmployeeId(e.target.value)} disabled={!pdfProject} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400">
+                  <option value="">Semua Karyawan di project ini</option>
+                  {pdfEligibleEmployees.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+                {pdfProject && pdfDateRange.length > 0 && (
+                  <span className="text-[10px] text-slate-400 block mt-1">{pdfEligibleEmployees.length} karyawan tercatat di project ini pada periode tersebut.</span>
+                )}
+              </div>
+              <button
+                onClick={handleGeneratePdf}
+                disabled={!pdfProject || pdfDateRange.length === 0 || pdfEligibleEmployees.length === 0 || isGeneratingPdf}
+                className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold rounded-lg transition-colors mt-2"
+              >
+                <FileDown className="w-3.5 h-3.5" /> {isGeneratingPdf ? 'Membuat PDF...' : 'Download PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Template PDF - dirender di luar layar (bukan display:none, biar
+          html2canvas tetap bisa ngukur & nge-capture layout-nya) SETIAP KALI
+          panel filter kebuka, supaya isinya selalu ikut filter terbaru. */}
+      {showPdfPanel && pdfProject && pdfDateRange.length > 0 && (
+        <div style={{ position: 'fixed', top: 0, left: '-99999px', width: '780px' }}>
+          <div ref={pdfPreviewRef} className="bg-white p-8" style={{ fontFamily: 'sans-serif' }}>
+            <div className="text-center mb-6 pb-4 border-b-2 border-slate-800">
+              <h1 className="text-lg font-bold text-slate-900">REKAP ABSENSI & GAJI HARIAN</h1>
+              <p className="text-xs text-slate-600 mt-1">Project: <b>{pdfProject}</b></p>
+              <p className="text-xs text-slate-600">Periode: <b>{pdfFrom}</b> s/d <b>{pdfTo}</b></p>
+              <p className="text-[10px] text-slate-400 mt-1">Dicetak pada {toDateStr(new Date())}</p>
+            </div>
+
+            {(pdfEmployeeId ? pdfEligibleEmployees.filter((m) => m.id === pdfEmployeeId) : pdfEligibleEmployees).map((m) => {
+              const rows = pdfDateRange.map((d) => ({ date: d, pay: computeDayPayForProject(m.id, d, pdfProject) })).filter((r) => r.pay);
+              const subtotal = rows.reduce((sum, r) => ({
+                dailyPay: sum.dailyPay + (r.pay?.dailyPay || 0),
+                standbyPay: sum.standbyPay + (r.pay?.standbyPay || 0),
+                overtimePay: sum.overtimePay + (r.pay?.overtimePay || 0),
+                allowancePay: sum.allowancePay + (r.pay?.allowancePay || 0),
+                total: sum.total + (r.pay?.total || 0),
+              }), { dailyPay: 0, standbyPay: 0, overtimePay: 0, allowancePay: 0, total: 0 });
+              return (
+                <div key={m.id} className="mb-6" style={{ breakInside: 'avoid' }}>
+                  <h3 className="text-xs font-bold text-slate-800 bg-slate-100 px-2 py-1.5 rounded">{m.name} <span className="font-normal text-slate-500">- {m.role}</span></h3>
+                  <table className="w-full text-[10px] mt-1.5">
+                    <thead>
+                      <tr className="border-b border-slate-300 text-slate-500">
+                        <th className="text-left py-1 font-bold uppercase">Tanggal</th>
+                        <th className="text-left py-1 font-bold uppercase">Shift/Status</th>
+                        <th className="text-right py-1 font-bold uppercase">Gaji Harian</th>
+                        <th className="text-right py-1 font-bold uppercase">Standby</th>
+                        <th className="text-right py-1 font-bold uppercase">Overtime</th>
+                        <th className="text-right py-1 font-bold uppercase">Allowance</th>
+                        <th className="text-right py-1 font-bold uppercase">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => (
+                        <tr key={r.date} className="border-b border-slate-100">
+                          <td className="py-1 text-slate-700">{r.date}</td>
+                          <td className="py-1 text-slate-700">{r.pay!.standby ? 'Standby' : (r.pay!.shift || '-')}</td>
+                          <td className="py-1 text-right text-slate-700">{formatRupiah(r.pay!.dailyPay)}</td>
+                          <td className="py-1 text-right text-slate-700">{formatRupiah(r.pay!.standbyPay)}</td>
+                          <td className="py-1 text-right text-slate-700">{formatRupiah(r.pay!.overtimePay)}</td>
+                          <td className="py-1 text-right text-slate-700">{formatRupiah(r.pay!.allowancePay)}</td>
+                          <td className="py-1 text-right font-bold text-slate-900">{formatRupiah(r.pay!.total)}</td>
+                        </tr>
+                      ))}
+                      <tr className="border-t-2 border-slate-400 font-bold">
+                        <td colSpan={2} className="py-1.5 text-slate-800">Subtotal {m.name}</td>
+                        <td className="py-1.5 text-right text-slate-800">{formatRupiah(subtotal.dailyPay)}</td>
+                        <td className="py-1.5 text-right text-slate-800">{formatRupiah(subtotal.standbyPay)}</td>
+                        <td className="py-1.5 text-right text-slate-800">{formatRupiah(subtotal.overtimePay)}</td>
+                        <td className="py-1.5 text-right text-slate-800">{formatRupiah(subtotal.allowancePay)}</td>
+                        <td className="py-1.5 text-right text-blue-700">{formatRupiah(subtotal.total)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })}
+
+            {!pdfEmployeeId && (
+              <div className="mt-4 pt-3 border-t-2 border-slate-800 flex justify-between items-center">
+                <span className="text-xs font-bold text-slate-800">TOTAL KESELURUHAN ({pdfEligibleEmployees.length} karyawan)</span>
+                <span className="text-sm font-bold text-blue-700">
+                  {formatRupiah(
+                    pdfEligibleEmployees.reduce((sum, m) => {
+                      const total = pdfDateRange.reduce((s, d) => s + (computeDayPayForProject(m.id, d, pdfProject)?.total || 0), 0);
+                      return sum + total;
+                    }, 0)
+                  )}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}
