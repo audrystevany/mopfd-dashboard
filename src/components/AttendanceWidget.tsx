@@ -1,12 +1,14 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState } from 'react';
 import { 
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip
 } from 'recharts';
-import { 
+import {
   CheckCircle2, XCircle, Search, Plus, Filter,
   ArrowLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight,
-  Check, X, Pencil
+  Check, X, Pencil, FileDown, Loader2
 } from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { Card, CardTitle } from './Card';
 import { CurrencyInput } from './CurrencyInput';
 import { useAppContext } from '../store';
@@ -14,10 +16,6 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role, Manpower, WarningLetter } from '../types';
 import { STATUS_COLORS, COLORS } from './constants';
-import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
-import html2canvas from 'html2canvas-pro';
-import jsPDF from 'jspdf';
-import { FileDown } from 'lucide-react';
 
 // ============================================================================
 // Payroll period helpers: periode gajian TETAP tanggal 12-25 dan 26-11 (bulan
@@ -190,6 +188,16 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   const [expandedRekapId, setExpandedRekapId] = useState<string | null>(null);
   const [rekapType, setRekapType] = useState<'Harian' | 'Bulanan'>('Harian');
 
+  // ---- Cetak PDF Rekap Absensi: per PROYEK saja (semua karyawan tipe
+  // rekapType di proyek ini), bisa dipilih cakupannya per HARI (satu tanggal)
+  // atau per PERIODE (periode payroll yang lagi aktif). Dibuat pakai
+  // jsPDF + jspdf-autotable (teks/vector asli, bukan screenshot html2canvas)
+  // supaya ukuran filenya kecil dan rapi.
+  const [showPdfPanel, setShowPdfPanel] = useState(false);
+  const [pdfMode, setPdfMode] = useState<'periode' | 'hari'>('periode');
+  const [pdfDate, setPdfDate] = useState<string>(todayStr);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("Semua");
   const [shiftFilter, setShiftFilter] = useState<'Semua' | 'Pagi' | 'Siang' | 'Pagi & Siang'>('Semua');
@@ -256,6 +264,29 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     const dayData = history.find(h => h.date === date);
     return manpowerList
       .filter(m => projectMemberIds.has(m.id) && getEmployeeType(m) === activeEmployeeType && isActiveInProjectOnDate(m.id, selectedProject, date))
+      .map(m => {
+        const override = dayData?.records.find(r => r.id === m.id && r.project === selectedProject);
+        if (override) return override;
+        return {
+          ...m,
+          project: selectedProject,
+          status: 'Tidak Hadir' as const,
+          shift: undefined,
+          overtimeHours: 0,
+          allowanceGiven: false,
+        };
+      });
+  };
+
+  // Sama kayak getRosterForDate di atas, tapi tipe karyawannya (Harian/Bulanan)
+  // bisa dipilih bebas (bukan cuma ngikut tab aktif) - dipakai buat cetak PDF
+  // Rekap Absensi per-hari, yang harus ngikut rekapType (bisa beda dari
+  // viewMode Harian/Bulanan yang lagi kebuka di tab sebelah).
+  const getRosterForDateByType = (date: string, type: 'Harian' | 'Bulanan'): Manpower[] => {
+    if (!selectedProject) return [];
+    const dayData = history.find(h => h.date === date);
+    return manpowerList
+      .filter(m => projectMemberIds.has(m.id) && getEmployeeType(m) === type && isActiveInProjectOnDate(m.id, selectedProject, date))
       .map(m => {
         const override = dayData?.records.find(r => r.id === m.id && r.project === selectedProject);
         if (override) return override;
@@ -455,14 +486,14 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // kayak "Kelola Absensi" (getRosterForDate) - semua anggota proyek hari
   // itu SELALU kehitung di Total, terlepas dari status Hadir/Tidak
   // Hadir/dll-nya (itu bedanya cuma di kolom status, bukan di Total).
-  const periodDatesSummary = useMemo(() => selectedProject ? period.dates.map(date => {
+  const periodDatesSummary = selectedProject ? period.dates.map(date => {
     const recs = getRosterForDate(date);
     const hadir = recs.filter(r => r.status === 'Hadir').length;
     const standby = recs.filter(r => r.status === 'Standby').length;
     const cuti = recs.filter(r => r.status === 'Cuti').length;
     const tidakHadir = recs.filter(r => r.status === 'Tidak Hadir').length;
     return { date, total: recs.length, hadir, standby, cuti, tidakHadir };
-  }) : [], [selectedProject, period.dates, projectMemberIds, history]);
+  }) : [];
 
   // Rekap Absensi: kumpulkan seluruh karyawan (Harian & Bulanan) yang punya data di periode ini.
   // Dikelompokkan berdasarkan ID + JENIS (bukan cuma ID) - soalnya secara teori 1 orang yang sama
@@ -488,24 +519,56 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setKasbonDraft('');
   };
 
-  // Rate yang berlaku PADA tanggal tertentu, UNTUK PROJECT INI - lewat
-  // resolver bareng (src/lib/rateResolver.ts) supaya konsisten dengan Gaji
-  // Harian & Kasbon dan tab Rate di Detail Karyawan. PERBAIKAN PENTING: dulu
-  // di sini rate SELALU diambil dari histori DEFAULT (project null), padahal
-  // rekap ini sudah di-scope per project (`selectedProject`) - jadi rate
-  // khusus project yang sudah diisi di tab Rate TIDAK PERNAH kepakai di
-  // rekap ini, selalu balik ke default. Sekarang project-nya ikut dioper.
-  const getRateForDate = (employeeId: string, date: string) =>
-    resolveHarianRate(employees.find(x => x.id === employeeId), rateHistory, employeeId, date, selectedProject);
-
-  // Sama kayak di atas tapi buat karyawan BULANAN - juga sekarang project-aware.
-  const getSalaryRateForDate = (employeeId: string, date: string) => {
+  // Rate yang berlaku PADA tanggal tertentu - dibaca dari Riwayat Rate, sama
+  // kayak di Gaji Harian & Kasbon, biar histori lama nggak ikut berubah kalau
+  // rate master diedit belakangan.
+  const getRateForDate = (employeeId: string, date: string) => {
+    const entry = rateHistory.find(
+      r => r.manpowerId === employeeId && r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date)
+    );
+    if (entry) return entry;
     const emp = employees.find(x => x.id === employeeId);
-    const r = resolveBulananRate(emp, salaryHistory, employeeId, date.slice(0, 7), selectedProject);
-    return { basicSalary: r.amount, standbyRate: r.standbyRate, overtimeRate: r.overtimeRate, allowance: r.allowance };
+    return {
+      dailyRate: emp?.dailyRate || 0,
+      standbyRate: emp?.standbyRate || 0,
+      overtimeRate: emp?.overtimeRate || 0,
+      allowance: emp?.allowance || 0,
+    };
   };
 
-  const rekapEmployees = useMemo(() => {
+  // Sama kayak getRateForDate di atas, tapi buat karyawan BULANAN - dibaca
+  // dari Riwayat Gaji (salaryHistory), bukan rate master Employee yang LIVE.
+  // Ini yang bikin rekap bulan lama nggak ikut berubah kalau gaji
+  // pokok/standby/overtime/allowance karyawan Bulanan diedit belakangan.
+  const getSalaryRateForDate = (employeeId: string, date: string) => {
+    const entry = salaryHistory.find(
+      s => s.manpowerId === employeeId && s.effectiveFrom <= date && (s.effectiveTo === null || s.effectiveTo >= date)
+    );
+    const emp = employees.find(x => x.id === employeeId);
+    if (entry) {
+      // Baris Riwayat Gaji LAMA (dibuat sebelum standbyRate/overtimeRate/
+      // allowance ada di tabel ini) nyimpen ketiganya sebagai 0 default -
+      // padahal master Employee udah keisi. Kalau ketiganya kebetulan 0
+      // BARENGAN, anggap itu baris lama yang belum kesentuh, pakai punya
+      // master aja buat 3 field itu (amount/gaji pokok tetap dari histori,
+      // itu emang selalu keisi eksplisit).
+      const legacyUnset = entry.standbyRate === 0 && entry.overtimeRate === 0 && entry.allowance === 0;
+      return {
+        basicSalary: entry.amount,
+        standbyRate: legacyUnset ? (emp?.standbyRate || 0) : (entry.standbyRate || 0),
+        overtimeRate: legacyUnset ? (emp?.overtimeRate || 0) : (entry.overtimeRate || 0),
+        allowance: legacyUnset ? (emp?.allowance || 0) : (entry.allowance || 0),
+      };
+    }
+    return {
+      basicSalary: emp?.basicSalary || 0,
+      standbyRate: emp?.standbyRate || 0,
+      overtimeRate: emp?.overtimeRate || 0,
+      allowance: emp?.allowance || 0,
+    };
+  };
+
+  const rekapEmployees = (() => {
     if (!selectedProject) return [];
     const map = new Map<string, {
       groupKey: string; id: string; name: string; role: string; employeeType: 'Harian' | 'Bulanan';
@@ -585,66 +648,173 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name) || a.employeeType.localeCompare(b.employeeType));
-  }, [selectedProject, history, period.dates, employees, rateHistory, salaryHistory, kasbonMap]);
+  })();
 
-  const rekapList = useMemo(() => rekapEmployees.filter(e => e.employeeType === rekapType), [rekapEmployees, rekapType]);
-
-  // '' = Semua karyawan; kalau diisi, PDF cuma dicetak buat 1 orang itu
-  // (dicocokkan lewat groupKey, karena id doang bisa nabrak Harian/Bulanan
-  // punya orang yang sama).
-  const [pdfEmployeeKey, setPdfEmployeeKey] = useState('');
-  const [pdfEmployeeSearch, setPdfEmployeeSearch] = useState('');
-  const [pdfPickerOpen, setPdfPickerOpen] = useState(false);
-  const pdfSearchResults = useMemo(
-    () => rekapList.filter((e) => e.name.toLowerCase().includes(pdfEmployeeSearch.toLowerCase())),
-    [rekapList, pdfEmployeeSearch]
-  );
-
-  // ---- Cetak Rekap Absensi & Gaji jadi PDF - langsung dari project & periode
-  // yang lagi aktif dilihat di layar ini (nggak perlu pilih ulang). ----
-  const [isGeneratingRekapPdf, setIsGeneratingRekapPdf] = useState(false);
-  const rekapPdfRef = useRef<HTMLDivElement>(null);
-
-  const pdfRekapList = useMemo(
-    () => pdfEmployeeKey ? rekapList.filter(e => e.groupKey === pdfEmployeeKey) : rekapList,
-    [rekapList, pdfEmployeeKey]
-  );
-
-  const handleDownloadRekapPdf = async () => {
-    if (!rekapPdfRef.current) return;
-    setIsGeneratingRekapPdf(true);
-    try {
-      if ((document as any).fonts?.ready) await (document as any).fonts.ready;
-      const canvas = await html2canvas(rekapPdfRef.current, {
-        scale: 2, useCORS: true, backgroundColor: '#ffffff',
-        windowWidth: rekapPdfRef.current.scrollWidth, windowHeight: rekapPdfRef.current.scrollHeight,
-      });
-      const img = canvas.toDataURL('image/png');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pageWidth = 210;
-      const pageHeight = 297;
-      const imgHeight = (canvas.height * pageWidth) / canvas.width;
-      if (imgHeight <= pageHeight) {
-        pdf.addImage(img, 'PNG', 0, 0, pageWidth, imgHeight);
-      } else {
-        let heightLeft = imgHeight;
-        let position = 0;
-        pdf.addImage(img, 'PNG', 0, position, pageWidth, imgHeight);
-        heightLeft -= pageHeight;
-        while (heightLeft > 0) {
-          position = heightLeft - imgHeight;
-          pdf.addPage();
-          pdf.addImage(img, 'PNG', 0, position, pageWidth, imgHeight);
-          heightLeft -= pageHeight;
-        }
+  // Hitung gaji SATU HARI aja buat satu karyawan - dipakai khusus cetak PDF
+  // mode "Per Hari". Formulanya sama persis dengan loop per-record di dalam
+  // rekapEmployees di atas, cuma dipisah jadi fungsi sendiri karena di sini
+  // cuma butuh 1 tanggal, bukan direduce sepanjang periode.
+  const computeSingleDayPay = (
+    employeeId: string,
+    type: 'Harian' | 'Bulanan',
+    date: string,
+    record: { status: string; shift?: string; overtimeHours?: number; allowanceGiven?: boolean }
+  ) => {
+    let gajiHarian = 0, gajiStandby = 0, gajiOvertime = 0, gajiAllowance = 0;
+    if (type === 'Bulanan') {
+      const rate = getSalaryRateForDate(employeeId, date);
+      if (record.status === 'Standby') gajiStandby += rate.standbyRate;
+      if (record.status === 'Hadir' || record.status === 'Standby') {
+        if ((record.overtimeHours || 0) > 0) gajiOvertime += ((record.overtimeHours || 0) / 0.5) * rate.overtimeRate;
+        if (record.allowanceGiven) gajiAllowance += rate.allowance || 0;
       }
-      const namaBagian = pdfEmployeeKey ? (pdfRekapList[0]?.name || 'Karyawan') : 'Semua-Karyawan';
-      pdf.save(`Rekap-Absensi-${rekapType}-${selectedProject}-${period.key}-${namaBagian}.pdf`);
+    } else {
+      const rate = getRateForDate(employeeId, date);
+      if (record.status === 'Hadir') {
+        const pct = record.shift === 'Pagi & Siang' ? 1 : (record.shift === 'Pagi' || record.shift === 'Siang') ? 0.5 : 0;
+        gajiHarian += (rate.dailyRate || 0) * pct;
+      }
+      if (record.status === 'Standby') gajiStandby += rate.standbyRate || 0;
+      if (record.status === 'Hadir' || record.status === 'Standby') {
+        if ((record.overtimeHours || 0) > 0) gajiOvertime += ((record.overtimeHours || 0) / 0.5) * (rate.overtimeRate || 0);
+        if (record.allowanceGiven) gajiAllowance += rate.allowance || 0;
+      }
+    }
+    return { gajiHarian, gajiStandby, gajiOvertime, gajiAllowance, total: gajiHarian + gajiStandby + gajiOvertime + gajiAllowance };
+  };
+
+  // Cetak PDF Rekap Absensi - PER PROYEK SAJA (seluruh karyawan tipe
+  // rekapType di proyek terpilih, tanpa pilih nama satu-satu), cakupan bisa
+  // per HARI (satu tanggal, pdfDate) atau per PERIODE (periode payroll aktif).
+  // Dibangun pakai jsPDF + autoTable (tabel teks asli) - BUKAN screenshot
+  // html2canvas - supaya hasilnya rapi dan ukuran filenya kecil (beberapa
+  // puluh KB, bukan beberapa MB kayak PDF hasil capture gambar).
+  const handleDownloadRekapPdf = () => {
+    if (!selectedProject) return;
+    setIsGeneratingPdf(true);
+    try {
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const marginX = 12;
+      const isHarian = rekapType === 'Harian';
+      const scopeLabel = pdfMode === 'hari'
+        ? new Date(pdfDate).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+        : period.label;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.text('REKAP ABSENSI', marginX, 16);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.text(`Proyek: ${selectedProject}`, marginX, 23);
+      doc.text(`${pdfMode === 'hari' ? 'Tanggal' : 'Periode'}: ${scopeLabel}`, marginX, 28.5);
+      doc.text(`Jenis Karyawan: ${rekapType}`, marginX, 34);
+      doc.setFontSize(8);
+      doc.setTextColor(130);
+      doc.text(`Dicetak: ${new Date().toLocaleString('id-ID')}`, pageWidth - marginX, 16, { align: 'right' });
+      doc.setTextColor(0);
+
+      let head: string[][] = [];
+      let rows: (string | number)[][] = [];
+      let totalGaji = 0, totalAllowance = 0, totalOvertime = 0, totalKasbon = 0, totalBersih = 0, totalMandays = 0;
+
+      // Mandays: jumlah hari kerja orang tsb (Hadir/Standby dihitung 1 manday/hari,
+      // sama seperti definisi "manday" di Rekap Mandays & Payroll - bukan
+      // di-pecah 0.5/1 berdasarkan shift, murni jumlah hari dia tercatat kerja).
+      if (pdfMode === 'periode') {
+        const list = rekapEmployees.filter(e => e.employeeType === rekapType);
+        head = [['No', 'Nama Karyawan', 'Hadir', 'Standby', 'Cuti', 'Tdk Hadir', 'Mandays', rekapType === 'Bulanan' ? 'Gaji Pokok' : 'Gaji', 'Allowance', 'Overtime', 'Kasbon', 'Total']];
+        rows = list.map((e, i) => {
+          const mandays = e.hadir + e.standby;
+          totalGaji += e.gajiHarian + e.gajiStandby;
+          totalAllowance += e.gajiAllowance;
+          totalOvertime += e.gajiOvertime;
+          totalKasbon += e.kasbon;
+          totalBersih += e.totalBersih;
+          totalMandays += mandays;
+          return [
+            i + 1, e.name, e.hadir, e.standby, e.cuti, e.tidakHadir, `${mandays} MD`,
+            formatRp(e.gajiHarian + e.gajiStandby), formatRp(e.gajiAllowance), formatRp(e.gajiOvertime),
+            e.kasbon > 0 ? `-${formatRp(e.kasbon)}` : formatRp(0), formatRp(e.totalBersih),
+          ];
+        });
+        if (list.length === 0) rows = [];
+      } else {
+        const roster = getRosterForDateByType(pdfDate, rekapType);
+        head = isHarian
+          ? [['No', 'Nama Karyawan', 'Shift', 'Status', 'Mandays', 'OT (jam)', 'Allowance', 'Gaji', 'Upah OT', 'Total']]
+          : [['No', 'Nama Karyawan', 'Status', 'Mandays', 'OT (jam)', 'Allowance', 'Gaji Pokok', 'Upah OT', 'Total']];
+        rows = roster.map((m, i) => {
+          const pay = computeSingleDayPay(m.id, rekapType, pdfDate, m);
+          const mandays = (m.status === 'Hadir' || m.status === 'Standby') ? 1 : 0;
+          totalGaji += pay.gajiHarian + pay.gajiStandby;
+          totalAllowance += pay.gajiAllowance;
+          totalOvertime += pay.gajiOvertime;
+          totalBersih += pay.total;
+          totalMandays += mandays;
+          return isHarian
+            ? [i + 1, m.name, m.shift || '-', m.status, `${mandays} MD`, m.overtimeHours || 0, m.allowanceGiven ? 'Ya' : '-', formatRp(pay.gajiHarian + pay.gajiStandby), formatRp(pay.gajiOvertime), formatRp(pay.total)]
+            : [i + 1, m.name, m.status, `${mandays} MD`, m.overtimeHours || 0, m.allowanceGiven ? 'Ya' : '-', formatRp(pay.gajiHarian + pay.gajiStandby), formatRp(pay.gajiOvertime), formatRp(pay.total)];
+        });
+      }
+
+      if (rows.length === 0) {
+        doc.setFontSize(10);
+        doc.setTextColor(150);
+        doc.text('Belum ada data absensi untuk cakupan ini.', marginX, 44);
+      } else {
+        autoTable(doc, {
+          head, body: rows, startY: 39, margin: { left: marginX, right: marginX },
+          styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 1.6, textColor: 30 },
+          headStyles: { fillColor: [15, 23, 42], textColor: 255, fontStyle: 'bold', fontSize: 7.5 },
+          alternateRowStyles: { fillColor: [248, 250, 252] },
+          columnStyles: { 0: { cellWidth: 8 }, 1: { cellWidth: 34 } },
+          didDrawPage: () => {
+            doc.setFontSize(7.5);
+            doc.setTextColor(140);
+            doc.text(
+              `Halaman ${doc.getCurrentPageInfo().pageNumber} / ${doc.getNumberOfPages()}`,
+              pageWidth - marginX, pageHeight - 8, { align: 'right' }
+            );
+          },
+        });
+
+        const finalY = (doc as any).lastAutoTable?.finalY || 39;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(30);
+        const summaryLines = pdfMode === 'periode'
+          ? [
+              `Total Mandays: ${totalMandays} MD`,
+              `Total Gaji: ${formatRp(totalGaji)}`,
+              `Total Allowance: ${formatRp(totalAllowance)}`,
+              `Total Overtime: ${formatRp(totalOvertime)}`,
+              `Total Kasbon: ${totalKasbon > 0 ? '-' + formatRp(totalKasbon) : formatRp(0)}`,
+              `TOTAL BERSIH: ${formatRp(totalBersih)}`,
+            ]
+          : [
+              `Total Mandays: ${totalMandays} MD`,
+              `Total Gaji: ${formatRp(totalGaji)}`,
+              `Total Allowance: ${formatRp(totalAllowance)}`,
+              `Total Overtime: ${formatRp(totalOvertime)}`,
+              `TOTAL: ${formatRp(totalBersih)}`,
+            ];
+        const summaryY = Math.min(finalY + 7, pageHeight - 8 - (summaryLines.length - 1) * 4.6);
+        summaryLines.forEach((line, idx) => {
+          doc.text(line, pageWidth - marginX, summaryY + idx * 4.6, { align: 'right' });
+        });
+      }
+
+      const scopeFile = pdfMode === 'hari' ? pdfDate : `${period.dates[0] || ''}_${period.dates[period.dates.length - 1] || ''}`;
+      const safeProject = selectedProject.replace(/[^a-zA-Z0-9]+/g, '-');
+      doc.save(`Rekap-Absensi-${safeProject}-${rekapType}-${scopeFile}.pdf`);
+      setShowPdfPanel(false);
     } catch (err) {
-      console.error('Gagal membuat PDF rekap absensi:', err);
-      alert('Gagal membuat PDF. Buka console browser (F12) untuk detail errornya.');
+      console.error('Gagal generate PDF rekap absensi:', err);
+      triggerNotification('Gagal membuat PDF rekap. Coba lagi.', 'error');
     } finally {
-      setIsGeneratingRekapPdf(false);
+      setIsGeneratingPdf(false);
     }
   };
 
@@ -1078,12 +1248,12 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
           ) : (
             /* ================= Tab Rekap Absensi: ringkasan per karyawan ================= */
             <div className="space-y-4">
-              {/* Toggle Rekap Harian / Bulanan */}
-              <div className="flex items-center justify-between flex-wrap gap-2">
+              {/* Toggle Rekap Harian / Bulanan + tombol Cetak PDF */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center bg-slate-100 rounded-lg p-1 w-fit">
                   <button
                     type="button"
-                    onClick={() => { setRekapType('Harian'); setExpandedRekapId(null); setPdfEmployeeKey(''); setPdfEmployeeSearch(''); }}
+                    onClick={() => { setRekapType('Harian'); setExpandedRekapId(null); }}
                     className={cn(
                       "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
                       rekapType === 'Harian' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -1093,7 +1263,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setRekapType('Bulanan'); setExpandedRekapId(null); setPdfEmployeeKey(''); setPdfEmployeeSearch(''); }}
+                    onClick={() => { setRekapType('Bulanan'); setExpandedRekapId(null); }}
                     className={cn(
                       "px-3 py-1.5 text-[10px] font-bold rounded-md transition-colors",
                       rekapType === 'Bulanan' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -1102,51 +1272,85 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                     Rekap Bulanan
                   </button>
                 </div>
-                <div className="flex items-center gap-2">
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="Cari nama... (kosongkan = Semua)"
-                      value={pdfEmployeeSearch}
-                      onChange={(e) => { setPdfEmployeeSearch(e.target.value); setPdfEmployeeKey(''); setPdfPickerOpen(true); }}
-                      onFocus={() => setPdfPickerOpen(true)}
-                      onBlur={() => setTimeout(() => setPdfPickerOpen(false), 150)}
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none w-48"
-                    />
-                    {pdfPickerOpen && (
-                      <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
-                        <button
-                          type="button"
-                          onMouseDown={() => { setPdfEmployeeKey(''); setPdfEmployeeSearch(''); setPdfPickerOpen(false); }}
-                          className={cn("w-full text-left px-3 py-2 text-xs hover:bg-blue-50 transition-colors font-bold", !pdfEmployeeKey ? "bg-blue-50 text-blue-700" : "text-slate-700")}
-                        >
-                          Semua Karyawan
-                        </button>
-                        {pdfSearchResults.length === 0 ? (
-                          <p className="text-[10px] text-slate-400 px-3 py-2">Nggak ketemu nama itu di rekap ini.</p>
-                        ) : (
-                          pdfSearchResults.map((e) => (
-                            <button
-                              type="button"
-                              key={e.groupKey}
-                              onMouseDown={() => { setPdfEmployeeKey(e.groupKey); setPdfEmployeeSearch(e.name); setPdfPickerOpen(false); }}
-                              className={cn("w-full text-left px-3 py-2 text-xs hover:bg-blue-50 transition-colors", pdfEmployeeKey === e.groupKey ? "bg-blue-50 font-bold text-blue-700" : "text-slate-700")}
-                            >
-                              {e.name} <span className="text-slate-400">- {e.role}</span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
+
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={handleDownloadRekapPdf}
-                    disabled={pdfRekapList.length === 0 || isGeneratingRekapPdf}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50 disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-white text-slate-700 hover:text-blue-700 text-xs font-bold rounded-lg transition-colors shadow-sm"
+                    onClick={() => { setPdfDate(selectedDate || todayStr); setShowPdfPanel(v => !v); }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-bold hover:bg-emerald-700 transition-colors"
                   >
-                    <FileDown className="w-3.5 h-3.5" /> {isGeneratingRekapPdf ? 'Membuat PDF...' : 'Cetak PDF'}
+                    <FileDown className="w-3.5 h-3.5" />
+                    Cetak PDF
                   </button>
+
+                  {showPdfPanel && (
+                    <div className="absolute right-0 z-20 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg p-4">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
+                        Cetak Rekap Absensi - {selectedProject}
+                      </span>
+
+                      <div className="mb-3">
+                        <span className="text-[10px] font-bold text-slate-600 block mb-1">Cakupan</span>
+                        <div className="flex items-center bg-slate-100 rounded-lg p-1 w-full">
+                          <button
+                            type="button"
+                            onClick={() => setPdfMode('periode')}
+                            className={cn(
+                              "flex-1 px-2 py-1.5 text-[10px] font-bold rounded-md transition-colors",
+                              pdfMode === 'periode' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                            )}
+                          >
+                            Per Periode
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPdfMode('hari')}
+                            className={cn(
+                              "flex-1 px-2 py-1.5 text-[10px] font-bold rounded-md transition-colors",
+                              pdfMode === 'hari' ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                            )}
+                          >
+                            Per Hari
+                          </button>
+                        </div>
+                      </div>
+
+                      {pdfMode === 'periode' ? (
+                        <div className="mb-3 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+                          Periode: {period.label}
+                        </div>
+                      ) : (
+                        <div className="mb-3">
+                          <span className="text-[10px] font-bold text-slate-600 block mb-1">Tanggal</span>
+                          <input
+                            type="date"
+                            value={pdfDate}
+                            min={period.dates[0]}
+                            max={period.dates[period.dates.length - 1]}
+                            onChange={(e) => e.target.value && setPdfDate(e.target.value)}
+                            className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <span className="text-[9px] text-slate-400 font-medium block mb-3">
+                        Mencakup seluruh karyawan {rekapType.toLowerCase()} di proyek ini pada cakupan di atas.
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={isGeneratingPdf}
+                        onClick={handleDownloadRekapPdf}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 text-white rounded-lg text-[11px] font-bold hover:bg-slate-800 transition-colors disabled:opacity-60"
+                      >
+                        {isGeneratingPdf ? (
+                          <>Membuat PDF... <Loader2 className="w-3.5 h-3.5 animate-spin" /></>
+                        ) : (
+                          <>Download PDF <FileDown className="w-3.5 h-3.5" /></>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1342,69 +1546,6 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
             </div>
           )}
         </Card>
-      )}
-
-      {/* Template PDF Rekap Absensi - dirender di luar layar (bukan
-          display:none, biar html2canvas tetap bisa ngukur & nge-capture
-          layout-nya), ngikutin project/periode/tab yang lagi aktif. */}
-      {selectedProject && (
-        <div style={{ position: 'fixed', top: 0, left: '-99999px', width: '780px' }}>
-          <div ref={rekapPdfRef} className="bg-white p-8" style={{ fontFamily: 'sans-serif' }}>
-            <div className="text-center mb-6 pb-4 border-b-2 border-slate-800">
-              <h1 className="text-lg font-bold text-slate-900">REKAP ABSENSI & GAJI {rekapType.toUpperCase()}</h1>
-              <p className="text-xs text-slate-600 mt-1">Project: <b>{selectedProject}</b></p>
-              <p className="text-xs text-slate-600">Periode: <b>{period.label}</b></p>
-              <p className="text-[10px] text-slate-400 mt-1">Dicetak pada {toDateStr(new Date())}</p>
-            </div>
-
-            {pdfRekapList.map((e) => (
-              <div key={e.groupKey} className="mb-6" style={{ breakInside: 'avoid' }}>
-                <h3 className="text-xs font-bold text-slate-800 bg-slate-100 px-2 py-1.5 rounded">{e.name} <span className="font-normal text-slate-500">- {e.role} ({e.employeeType})</span></h3>
-                <table className="w-full text-[10px] mt-1.5">
-                  <thead>
-                    <tr className="border-b border-slate-300 text-slate-500">
-                      <th className="text-left py-1 font-bold uppercase">Tanggal</th>
-                      <th className="text-left py-1 font-bold uppercase">Shift</th>
-                      <th className="text-left py-1 font-bold uppercase">Status</th>
-                      <th className="text-right py-1 font-bold uppercase">Overtime (Jam)</th>
-                      <th className="text-center py-1 font-bold uppercase">Allowance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {e.records.map((r) => (
-                      <tr key={r.date} className="border-b border-slate-100">
-                        <td className="py-1 text-slate-700">{r.date}</td>
-                        <td className="py-1 text-slate-700">{r.shift || '-'}</td>
-                        <td className="py-1 text-slate-700">{r.status}</td>
-                        <td className="py-1 text-right text-slate-700">{r.overtimeHours || 0}</td>
-                        <td className="py-1 text-center text-slate-700">{r.allowanceGiven ? 'Ya' : '-'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <table className="w-full text-[10px] mt-1.5 border-t-2 border-slate-400">
-                  <tbody>
-                    <tr className="font-bold">
-                      <td className="py-1.5 text-slate-800">{e.employeeType === 'Bulanan' ? 'Gaji Pokok' : 'Gaji Harian'}: {formatRp(e.gajiHarian)}</td>
-                      <td className="py-1.5 text-slate-800 text-right">Standby: {formatRp(e.gajiStandby)}</td>
-                      <td className="py-1.5 text-slate-800 text-right">Overtime: {formatRp(e.gajiOvertime)}</td>
-                      <td className="py-1.5 text-slate-800 text-right">Allowance: {formatRp(e.gajiAllowance)}</td>
-                      <td className="py-1.5 text-rose-700 text-right">Kasbon: -{formatRp(e.kasbon)}</td>
-                      <td className="py-1.5 text-blue-700 text-right">Total Bersih: {formatRp(e.totalBersih)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            ))}
-
-            <div className="mt-4 pt-3 border-t-2 border-slate-800 flex justify-between items-center">
-              <span className="text-xs font-bold text-slate-800">TOTAL KESELURUHAN ({pdfRekapList.length} karyawan)</span>
-              <span className="text-sm font-bold text-blue-700">
-                {formatRp(pdfRekapList.reduce((s, e) => s + e.totalBersih, 0))}
-              </span>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );
