@@ -61,13 +61,16 @@ export default function DatabaseKaryawanWidget({
   // Form nambah periode gaji/rate baru - "Sampai" WAJIB diisi, nggak ada lagi
   // "kosong = berlaku terus".
   const [showAddPeriode, setShowAddPeriode] = useState(false);
+  // project: "" = Default, terisi = periode KHUSUS project itu. Karyawan yang
+  // ditempatkan di >1 project boleh punya periode di tanggal yang sama asal
+  // project-nya beda (Project A & Project B nggak saling tabrakan).
   const [periodeForm, setPeriodeForm] = useState({
-    effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "",
+    project: "", effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "",
   });
   // Edit inline "Sampai" punya periode yang udah ada (baris mana yang lagi diedit)
   const [editingPeriodeId, setEditingPeriodeId] = useState<string | null>(null);
   const [editPeriodeForm, setEditPeriodeForm] = useState({
-    effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "",
+    project: "", effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "",
   });
 
   const resetForm = () => {
@@ -87,7 +90,7 @@ export default function DatabaseKaryawanWidget({
       allowance: "",
     });
     setShowAddPeriode(false);
-    setPeriodeForm({ effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "" });
+    setPeriodeForm({ project: "", effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "" });
     setEditingPeriodeId(null);
   };
 
@@ -343,6 +346,14 @@ export default function DatabaseKaryawanWidget({
     return [];
   };
 
+  // Project yang pernah/sedang ditempati karyawan ini (dari Riwayat Penempatan)
+  // + project yang udah kepakai di periode gaji/rate-nya - buat dropdown Project.
+  const getEmployeeProjects = (employeeId: string, type: "" | "Harian" | "Bulanan") => {
+    const fromPlacement = projectHistory.filter((p) => p.manpowerId === employeeId).map((p) => p.project);
+    const fromPeriode = getPeriodeList(employeeId, type).map((p: any) => p.project).filter(Boolean);
+    return Array.from(new Set([...fromPlacement, ...fromPeriode])).filter(Boolean).sort() as string[];
+  };
+
   // Tambah satu baris periode gaji/rate. Dari & Sampai WAJIB diisi keduanya -
   // dipakai buat isi histori lama, koreksi data, atau kenaikan gaji yang mulai
   // berlaku di tanggal tertentu. Kalau nanti mau lanjutin ke periode berikutnya
@@ -363,16 +374,22 @@ export default function DatabaseKaryawanWidget({
       return;
     }
     const existing = getPeriodeList(editingEmployeeId, emp.employeeType);
-    // Form ini SELALU bikin periode DEFAULT (nggak ada pilihan project) -
-    // jadi overlap cuma dicek sesama periode Default, bukan ke periode
-    // project-specific (itu independen, dikelola di tab "Rate" / Detail
-    // Karyawan).
-    const overlap = existing.filter((p) => !p.project).find((p) => periodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && periodeForm.effectiveTo >= p.effectiveFrom);
+    // Overlap dicek HANYA sesama periode di project yang SAMA (Default sama
+    // Default, Project A sama Project A). Periode Project A boleh tumpang
+    // tindih tanggal sama Project B - karyawan memang bisa di 2 project
+    // sekaligus dengan gaji beda.
+    const newProject = periodeForm.project || null;
+    const overlap = existing.filter((p: any) => (p.project || null) === newProject).find((p) => periodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && periodeForm.effectiveTo >= p.effectiveFrom);
     if (overlap) {
-      alert(`Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'}. Ganti dulu tanggalnya, atau edit Sampai periode itu.`);
+      alert(`Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'} di ${newProject || 'Default'}. Ganti dulu tanggalnya, atau edit Sampai periode itu.`);
       return;
     }
     const isActive = periodeForm.effectiveTo >= toTodayStr();
+    const project = newProject || undefined;
+    const reason = project ? `Rate khusus proyek ${project}` : undefined;
+    // Rate MASTER employee cuma ikut periode DEFAULT yang aktif - periode
+    // khusus project nggak boleh nimpa rate default.
+    const syncMaster = isActive && !project;
 
     if (emp.employeeType === 'Bulanan') {
       if (!periodeForm.basicSalary) {
@@ -387,21 +404,25 @@ export default function DatabaseKaryawanWidget({
         allowance: parseInt(periodeForm.allowance) || 0,
       };
       setSalaryHistory((prev) => [{
-        id: newId, manpowerId: editingEmployeeId, ...salFields,
+        id: newId, manpowerId: editingEmployeeId, ...salFields, project, reason,
         effectiveFrom: periodeForm.effectiveFrom, effectiveTo: periodeForm.effectiveTo, isActive,
         changedBy: role, changedAt: new Date().toISOString(),
       }, ...prev]);
-      if (isActive) {
+      if (syncMaster) {
         setEmployees((prev) => prev.map((e) => (e.id === editingEmployeeId ? { ...e, basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance } : e)));
         setManpowerList((prev) => prev.map((m) => (m.id === editingEmployeeId ? { ...m, basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance } : m)));
         setForm((f) => ({ ...f, basicSalary: String(salFields.amount), standbyRate: String(salFields.standbyRate), overtimeRate: String(salFields.overtimeRate), allowance: String(salFields.allowance) }));
         api.put(`/api/employees/${editingEmployeeId}`, { basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance }).catch((err) => console.error('Gagal sync gaji ke master:', err));
       }
       api.post('/api/salary-history', {
-        entryId: newId, employeeId: editingEmployeeId, ...salFields,
+        entryId: newId, employeeId: editingEmployeeId, ...salFields, project, reason,
         effectiveFrom: periodeForm.effectiveFrom, effectiveTo: periodeForm.effectiveTo, isActive,
         changedBy: role, changedAt: new Date().toISOString(),
-      }).catch((err) => console.error('Gagal simpan periode gaji:', err));
+      }).catch((err) => {
+        console.error('Gagal simpan periode gaji:', err);
+        setSalaryHistory((prev) => prev.filter((s) => s.id !== newId));
+        alert(`GAGAL menyimpan ke database: ${err.message}`);
+      });
     } else {
       const rates = {
         dailyRate: parseInt(periodeForm.dailyRate) || 0,
@@ -411,24 +432,28 @@ export default function DatabaseKaryawanWidget({
       };
       const newId = `RATE-${editingEmployeeId}-${Date.now()}`;
       setRateHistory((prev) => [{
-        id: newId, manpowerId: editingEmployeeId, ...rates,
+        id: newId, manpowerId: editingEmployeeId, ...rates, project,
         effectiveFrom: periodeForm.effectiveFrom, effectiveTo: periodeForm.effectiveTo, isActive,
         changedBy: role, changedAt: new Date().toISOString(),
       }, ...prev]);
-      if (isActive) {
+      if (syncMaster) {
         setEmployees((prev) => prev.map((e) => (e.id === editingEmployeeId ? { ...e, ...rates } : e)));
         setManpowerList((prev) => prev.map((m) => (m.id === editingEmployeeId ? { ...m, ...rates } : m)));
         setForm((f) => ({ ...f, dailyRate: String(rates.dailyRate), standbyRate: String(rates.standbyRate), overtimeRate: String(rates.overtimeRate), allowance: String(rates.allowance) }));
         api.put(`/api/employees/${editingEmployeeId}`, rates).catch((err) => console.error('Gagal sync rate ke master:', err));
       }
       api.post('/api/rate-history', {
-        entryId: newId, employeeId: editingEmployeeId, ...rates,
+        entryId: newId, employeeId: editingEmployeeId, ...rates, project,
         effectiveFrom: periodeForm.effectiveFrom, effectiveTo: periodeForm.effectiveTo, isActive,
         changedBy: role, changedAt: new Date().toISOString(),
-      }).catch((err) => console.error('Gagal simpan periode rate:', err));
+      }).catch((err) => {
+        console.error('Gagal simpan periode rate:', err);
+        setRateHistory((prev) => prev.filter((r) => r.id !== newId));
+        alert(`GAGAL menyimpan ke database: ${err.message}`);
+      });
     }
 
-    setPeriodeForm({ effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "" });
+    setPeriodeForm({ project: "", effectiveFrom: "", effectiveTo: "", basicSalary: "", dailyRate: "", standbyRate: "", overtimeRate: "", allowance: "" });
     setShowAddPeriode(false);
   };
 
@@ -437,6 +462,7 @@ export default function DatabaseKaryawanWidget({
   const startEditPeriode = (p: any, type: "Harian" | "Bulanan") => {
     setEditingPeriodeId(p.id);
     setEditPeriodeForm({
+      project: p.project || "",
       effectiveFrom: p.effectiveFrom,
       effectiveTo: p.effectiveTo || "",
       basicSalary: type === 'Bulanan' ? String(p.amount) : "",
@@ -464,9 +490,11 @@ export default function DatabaseKaryawanWidget({
     // bisa salah nganggep tabrakan sama periode Default (padahal independen),
     // dan yang lebih parah bisa nyalin rate KHUSUS project ke rate MASTER
     // employee (merusak default-nya).
-    const overlap = list.filter((p) => (p.project || null) === (editingEntry?.project || null)).find((p) => p.id !== entryId && editPeriodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && editPeriodeForm.effectiveTo >= p.effectiveFrom);
+    // Project boleh diganti waktu edit - overlap dicek ke project TUJUAN.
+    const editProject = editPeriodeForm.project || null;
+    const overlap = list.filter((p: any) => (p.project || null) === editProject).find((p) => p.id !== entryId && editPeriodeForm.effectiveFrom <= (p.effectiveTo || '9999-12-31') && editPeriodeForm.effectiveTo >= p.effectiveFrom);
     if (overlap) {
-      alert(`Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'}.`);
+      alert(`Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'} di ${editProject || 'Default'}.`);
       return;
     }
     const isActive = editPeriodeForm.effectiveTo >= toTodayStr();
@@ -482,10 +510,10 @@ export default function DatabaseKaryawanWidget({
         overtimeRate: parseInt(editPeriodeForm.overtimeRate) || 0,
         allowance: parseInt(editPeriodeForm.allowance) || 0,
       };
-      const patch = { ...salFields, effectiveFrom: editPeriodeForm.effectiveFrom, effectiveTo: editPeriodeForm.effectiveTo, isActive };
+      const patch = { ...salFields, project: editProject, effectiveFrom: editPeriodeForm.effectiveFrom, effectiveTo: editPeriodeForm.effectiveTo, isActive };
       setSalaryHistory((prev) => prev.map((s) => (s.id === entryId ? { ...s, ...patch } : s)));
       api.put(`/api/salary-history/${entryId}`, patch).catch((err) => console.error('Gagal update periode gaji:', err));
-      if (isActive && !editingEntry?.project) {
+      if (isActive && !editProject) {
         setEmployees((prev) => prev.map((e) => (e.id === editingEmployeeId ? { ...e, basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance } : e)));
         setManpowerList((prev) => prev.map((m) => (m.id === editingEmployeeId ? { ...m, basicSalary: salFields.amount, standbyRate: salFields.standbyRate, overtimeRate: salFields.overtimeRate, allowance: salFields.allowance } : m)));
         setForm((f) => ({ ...f, basicSalary: String(salFields.amount), standbyRate: String(salFields.standbyRate), overtimeRate: String(salFields.overtimeRate), allowance: String(salFields.allowance) }));
@@ -498,10 +526,10 @@ export default function DatabaseKaryawanWidget({
         overtimeRate: parseInt(editPeriodeForm.overtimeRate) || 0,
         allowance: parseInt(editPeriodeForm.allowance) || 0,
       };
-      const patch = { ...rates, effectiveFrom: editPeriodeForm.effectiveFrom, effectiveTo: editPeriodeForm.effectiveTo, isActive };
+      const patch = { ...rates, project: editProject, effectiveFrom: editPeriodeForm.effectiveFrom, effectiveTo: editPeriodeForm.effectiveTo, isActive };
       setRateHistory((prev) => prev.map((r) => (r.id === entryId ? { ...r, ...patch } : r)));
       api.put(`/api/rate-history/${entryId}`, patch).catch((err) => console.error('Gagal update periode rate:', err));
-      if (isActive && !editingEntry?.project) {
+      if (isActive && !editProject) {
         setEmployees((prev) => prev.map((e) => (e.id === editingEmployeeId ? { ...e, ...rates } : e)));
         setManpowerList((prev) => prev.map((m) => (m.id === editingEmployeeId ? { ...m, ...rates } : m)));
         setForm((f) => ({ ...f, dailyRate: String(rates.dailyRate), standbyRate: String(rates.standbyRate), overtimeRate: String(rates.overtimeRate), allowance: String(rates.allowance) }));
@@ -1061,7 +1089,7 @@ export default function DatabaseKaryawanWidget({
                       type="button"
                       onClick={() => {
                         setPeriodeForm({
-                          effectiveFrom: "", effectiveTo: "",
+                          project: "", effectiveFrom: "", effectiveTo: "",
                           basicSalary: form.basicSalary, dailyRate: form.dailyRate,
                           standbyRate: form.standbyRate, overtimeRate: form.overtimeRate, allowance: form.allowance,
                         });
@@ -1075,6 +1103,13 @@ export default function DatabaseKaryawanWidget({
 
                   {showAddPeriode && (
                     <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mb-2 space-y-2">
+                      <div>
+                        <label className="text-[9px] font-bold text-slate-500 uppercase">Project</label>
+                        <select value={periodeForm.project} onChange={(e) => setPeriodeForm((f) => ({ ...f, project: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                          <option value="">Default (semua project)</option>
+                          {getEmployeeProjects(editingEmployeeId, form.employeeType).map((pr) => <option key={pr} value={pr}>{pr}</option>)}
+                        </select>
+                      </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="text-[9px] font-bold text-slate-500 uppercase">Dari</label>
@@ -1126,6 +1161,13 @@ export default function DatabaseKaryawanWidget({
                             <tr key={p.id} className="border-t border-slate-100 bg-blue-50/40">
                               <td colSpan={5} className="p-2.5">
                                 <div className="space-y-2">
+                                  <div>
+                                    <label className="text-[9px] font-bold text-slate-500 uppercase">Project</label>
+                                    <select value={editPeriodeForm.project} onChange={(e) => setEditPeriodeForm((f) => ({ ...f, project: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-[10px] focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                                      <option value="">Default (semua project)</option>
+                                      {getEmployeeProjects(editingEmployeeId, form.employeeType).map((pr) => <option key={pr} value={pr}>{pr}</option>)}
+                                    </select>
+                                  </div>
                                   <div className="grid grid-cols-2 gap-2">
                                     <div>
                                       <label className="text-[9px] font-bold text-slate-500 uppercase">Dari</label>

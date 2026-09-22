@@ -77,8 +77,10 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
 
+  // Gaji aktif DEFAULT (project kosong). Periode khusus project (karyawan yang
+  // di >1 project) dikelola terpisah & nggak boleh ikut ketutup waktu "Ubah Gaji".
   const getActiveSalaryEntry = (manpowerId: string): SalaryHistoryEntry | null =>
-    salaryHistory.find((s) => s.manpowerId === manpowerId && s.isActive) || null;
+    salaryHistory.find((s) => s.manpowerId === manpowerId && s.isActive && !s.project) || null;
 
   const getSalaryHistoryFor = (manpowerId: string): SalaryHistoryEntry[] =>
     [...salaryHistory]
@@ -118,7 +120,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
       setUbahGajiError(`Tanggal mulai berlaku harus SETELAH ${activeEntry.effectiveFrom} (tanggal mulai gaji yang sedang aktif).`);
       return;
     }
-    if (history.some((h) => h.effectiveFrom === ubahGajiForm.effectiveFrom)) {
+    if (history.some((h) => !h.project && h.effectiveFrom === ubahGajiForm.effectiveFrom)) {
       setUbahGajiError("Sudah ada record gaji dengan tanggal mulai berlaku yang sama.");
       return;
     }
@@ -128,7 +130,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
 
     setSalaryHistory((prev) => {
       const next = prev.map((s) =>
-        s.manpowerId === riwayatGajiId && s.isActive
+        s.manpowerId === riwayatGajiId && s.isActive && !s.project
           ? { ...s, isActive: false, effectiveTo: addDaysStr(ubahGajiForm.effectiveFrom, -1) }
           : s
       );

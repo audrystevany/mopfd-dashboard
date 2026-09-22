@@ -14,6 +14,7 @@ import { CurrencyInput } from './CurrencyInput';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
+import { resolveHarianRate } from '../lib/rateResolver';
 import { Role, Manpower, WarningLetter } from '../types';
 import { STATUS_COLORS, COLORS } from './constants';
 
@@ -519,39 +520,33 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     setKasbonDraft('');
   };
 
-  // Rate yang berlaku PADA tanggal tertentu - dibaca dari Riwayat Rate, sama
-  // kayak di Gaji Harian & Kasbon, biar histori lama nggak ikut berubah kalau
-  // rate master diedit belakangan.
-  const getRateForDate = (employeeId: string, date: string) => {
-    const entry = rateHistory.find(
-      r => r.manpowerId === employeeId && r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date)
-    );
-    if (entry) return entry;
-    const emp = employees.find(x => x.id === employeeId);
-    return {
-      dailyRate: emp?.dailyRate || 0,
-      standbyRate: emp?.standbyRate || 0,
-      overtimeRate: emp?.overtimeRate || 0,
-      allowance: emp?.allowance || 0,
-    };
-  };
+  // Rate yang berlaku PADA tanggal tertentu utk project yang lagi direkap -
+  // lewat resolveHarianRate (lib/rateResolver.ts), sama persis kayak Gaji
+  // Harian & Rekap Gaji: rate KHUSUS project ini dulu, kalau nggak ada baru
+  // rate Default, terakhir rate master Employee. Dulu di sini ambil baris
+  // PERTAMA yang tanggalnya cocok tanpa lihat project - jadi karyawan yang
+  // punya rate Default + rate Project A di tanggal yang sama bisa kehitung
+  // pakai rate Default di rekap Project A.
+  const getRateForDate = (employeeId: string, date: string, project: string | null = selectedProject) =>
+    resolveHarianRate(employees.find(x => x.id === employeeId), rateHistory, employeeId, date, project);
 
   // Sama kayak getRateForDate di atas, tapi buat karyawan BULANAN - dibaca
-  // dari Riwayat Gaji (salaryHistory), bukan rate master Employee yang LIVE.
-  // Ini yang bikin rekap bulan lama nggak ikut berubah kalau gaji
-  // pokok/standby/overtime/allowance karyawan Bulanan diedit belakangan.
-  const getSalaryRateForDate = (employeeId: string, date: string) => {
-    const entry = salaryHistory.find(
-      s => s.manpowerId === employeeId && s.effectiveFrom <= date && (s.effectiveTo === null || s.effectiveTo >= date)
-    );
+  // dari Riwayat Gaji (salaryHistory) dgn prioritas project yang sama.
+  // Resolusinya per TANGGAL (bukan per bulan) biar kalau gaji berubah di
+  // tengah bulan, tiap hari tetap kena nominal yang berlaku di hari itu.
+  const getSalaryRateForDate = (employeeId: string, date: string, project: string | null = selectedProject) => {
     const emp = employees.find(x => x.id === employeeId);
+    const effective = (x: { effectiveFrom: string; effectiveTo?: string | null }) =>
+      x.effectiveFrom <= date && (x.effectiveTo == null || x.effectiveTo >= date);
+    const latest = <T extends { effectiveFrom: string }>(list: T[]) =>
+      list.reduce<T | undefined>((a, b) => (!a || b.effectiveFrom >= a.effectiveFrom ? b : a), undefined);
+    const forEmp = salaryHistory.filter(s => s.manpowerId === employeeId && effective(s));
+    const entry = (project ? latest(forEmp.filter(s => s.project === project)) : undefined)
+      || latest(forEmp.filter(s => s.project == null));
     if (entry) {
       // Baris Riwayat Gaji LAMA (dibuat sebelum standbyRate/overtimeRate/
       // allowance ada di tabel ini) nyimpen ketiganya sebagai 0 default -
-      // padahal master Employee udah keisi. Kalau ketiganya kebetulan 0
-      // BARENGAN, anggap itu baris lama yang belum kesentuh, pakai punya
-      // master aja buat 3 field itu (amount/gaji pokok tetap dari histori,
-      // itu emang selalu keisi eksplisit).
+      // kalau ketiganya 0 BARENGAN, pakai punya master buat 3 field itu.
       const legacyUnset = entry.standbyRate === 0 && entry.overtimeRate === 0 && entry.allowance === 0;
       return {
         basicSalary: entry.amount,
