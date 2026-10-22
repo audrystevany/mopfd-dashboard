@@ -19,9 +19,20 @@ import { RateHistoryEntry, SalaryHistoryEntry, Role } from '../types';
 // berlaku kalau belum ada rate khusus utk project itu). Effective From/To
 // WAJIB diisi (bukan cuma "mulai hari ini, tanpa batas") - histori penuh,
 // bisa buat rate yang sudah lewat maupun yang akan datang.
+//
+// Prop `project` (opsional) = mode PER PROJECT (dipakai di Modul Proyek -> tab
+// Gaji & Rate): list cuma nampilin periode project itu, dropdown Project
+// disembunyiin, dan tiap tambah/edit otomatis kesimpen ke project itu. Absensi
+// & payroll baca rate lewat rateResolver pakai project yang sama, jadi
+// langsung nyambung.
 // ============================================================================
 
-const toTodayStr = () => new Date().toISOString().slice(0, 10);
+// PENTING: tanggal LOKAL, bukan toISOString() (UTC) - biar nggak jadi
+// "kemarin" kalau dipanggil malem hari WIB.
+const toTodayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 interface PeriodeFormState {
   project: string; // "" = Default
@@ -34,12 +45,12 @@ interface PeriodeFormState {
   basicSalary: string;
 }
 
-const emptyForm = (): PeriodeFormState => ({
-  project: '', effectiveFrom: '', effectiveTo: '',
+const emptyForm = (project = ''): PeriodeFormState => ({
+  project, effectiveFrom: '', effectiveTo: '',
   dailyRate: '', standbyRate: '', overtimeRate: '', allowance: '', basicSalary: '',
 });
 
-export function RatePeriodManager({ employeeId, role }: { employeeId: string; role: Role }) {
+export function RatePeriodManager({ employeeId, role, project: fixedProject }: { employeeId: string; role: Role; project?: string }) {
   const {
     employees, setEmployees, manpowerList, setManpowerList,
     projectHistory, rateHistory, setRateHistory, salaryHistory, setSalaryHistory,
@@ -47,12 +58,12 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
 
   const emp = employees.find((e) => e.id === employeeId);
   const [showAdd, setShowAdd] = useState(false);
-  const [addForm, setAddForm] = useState<PeriodeFormState>(emptyForm());
+  const [addForm, setAddForm] = useState<PeriodeFormState>(emptyForm(fixedProject));
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState<PeriodeFormState>(emptyForm());
+  const [editForm, setEditForm] = useState<PeriodeFormState>(emptyForm(fixedProject));
 
   if (!emp || !emp.employeeType) {
-    return <p className="text-[11px] text-slate-400">Tipe Karyawan belum diisi - lengkapi dulu di Database Karyawan.</p>;
+    return <p className="text-[11px] text-slate-400">Tipe Karyawan (Harian/Bulanan) belum diisi - lengkapi dulu di Database Karyawan.</p>;
   }
   const isBulanan = emp.employeeType === 'Bulanan';
 
@@ -61,7 +72,9 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
   const list = (isBulanan
     ? salaryHistory.filter((s) => s.manpowerId === employeeId)
     : rateHistory.filter((r) => r.manpowerId === employeeId)
-  ).sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
+  )
+    .filter((p) => !fixedProject || p.project === fixedProject)
+    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
 
   const setForm = editingId ? setEditForm : setAddForm;
   const form = editingId ? editForm : addForm;
@@ -70,7 +83,7 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
     setShowAdd(false);
     setEditingId(p.id);
     setEditForm({
-      project: p.project || '',
+      project: fixedProject || p.project || '',
       effectiveFrom: p.effectiveFrom,
       effectiveTo: p.effectiveTo || '',
       dailyRate: !isBulanan ? String((p as RateHistoryEntry).dailyRate) : '',
@@ -136,7 +149,7 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
         .catch((err2) => { console.error('Gagal simpan periode rate:', err2); setRateHistory((prev) => prev.filter((r) => r.id !== newId)); alert(`GAGAL menyimpan ke database: ${err2.message}`); });
     }
     syncMasterIfDefaultActive(addForm, isActive);
-    setAddForm(emptyForm());
+    setAddForm(emptyForm(fixedProject));
     setShowAdd(false);
   };
 
@@ -203,7 +216,7 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
       <div className="flex items-center justify-between mb-2">
         <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Periode Rate ({emp.employeeType})</span>
         {!showAdd && !editingId && (
-          <button onClick={() => { setAddForm(emptyForm()); setShowAdd(true); }} className="flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800">
+          <button onClick={() => { setAddForm(emptyForm(fixedProject)); setShowAdd(true); }} className="flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800">
             <Plus className="w-3 h-3" /> Tambah Periode
           </button>
         )}
@@ -211,14 +224,14 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
 
       {showAdd && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-2.5 mb-2 space-y-2">
-          <div className="grid grid-cols-3 gap-2">
-            <div>
+          <div className={cn("grid gap-2", fixedProject ? "grid-cols-2" : "grid-cols-3")}>
+            {!fixedProject && <div>
               <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Project</label>
               <select value={addForm.project} onChange={(e) => setAddForm((f) => ({ ...f, project: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold">
                 <option value="">Default</option>
                 {knownProjects.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
-            </div>
+            </div>}
             <div>
               <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dari</label>
               <input type="date" value={addForm.effectiveFrom} onChange={(e) => setAddForm((f) => ({ ...f, effectiveFrom: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold" />
@@ -245,14 +258,14 @@ export function RatePeriodManager({ employeeId, role }: { employeeId: string; ro
             if (isEditing) {
               return (
                 <div key={p.id} className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-2">
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
+                  <div className={cn("grid gap-2", fixedProject ? "grid-cols-2" : "grid-cols-3")}>
+                    {!fixedProject && <div>
                       <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Project</label>
                       <select value={editForm.project} onChange={(e) => setEditForm((f) => ({ ...f, project: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold">
                         <option value="">Default</option>
                         {knownProjects.map((pr) => <option key={pr} value={pr}>{pr}</option>)}
                       </select>
-                    </div>
+                    </div>}
                     <div>
                       <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Dari</label>
                       <input type="date" value={editForm.effectiveFrom} onChange={(e) => setEditForm((f) => ({ ...f, effectiveFrom: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold" />

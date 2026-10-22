@@ -238,7 +238,7 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
 
 
   const [rbacSettings, setRbacSettings] = useState<Record<Role, Record<string, boolean>>>(DEFAULT_MODULE_ACCESS);
-  const [projectActiveTab, setProjectActiveTab] = useState<'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice'>('rekrutmen');
+  const [projectActiveTab, setProjectActiveTab] = useState<'rekrutmen' | 'kpi' | 'mandays' | 'gaji' | 'sp' | 'invoice'>('rekrutmen');
 
   // Container scroll utama - dipakai buat auto scroll ke atas tiap kali pindah
   // workspace/tab/sub-tab, biar nggak "nyangkut" di posisi scroll halaman

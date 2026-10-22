@@ -1,12 +1,13 @@
 import React from 'react';
 import { 
-  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check, Trash2, Search
+  Award, BarChart3, AlertTriangle, Briefcase, UserPlus, MapPin, Receipt, Settings, X, Pencil, Check, Trash2, Search, Wallet
 } from 'lucide-react';
 import { 
   KpiLeaderboardWidget, RecruitmentWidget, MandaysRecapWidget 
 } from './Widgets';
 import { WarningLetterWidget } from './WarningLetterWidget';
 import { ProjectInvoiceListWidget } from './Projectinvoicelistwidget';
+import { ProjectSalaryWidget } from './ProjectSalaryWidget';
 import { Role } from '../types';
 import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
@@ -14,8 +15,8 @@ import { api } from '../lib/api';
 
 interface ProjectModuleWidgetProps {
   role: Role;
-  activeTab: 'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice';
-  setActiveTab: (tab: 'rekrutmen' | 'kpi' | 'mandays' | 'sp' | 'invoice') => void;
+  activeTab: 'rekrutmen' | 'kpi' | 'mandays' | 'gaji' | 'sp' | 'invoice';
+  setActiveTab: (tab: 'rekrutmen' | 'kpi' | 'mandays' | 'gaji' | 'sp' | 'invoice') => void;
   rbacSettings?: Record<Role, Record<string, boolean>>;
   detailed?: boolean;
 }
@@ -314,6 +315,13 @@ export function ProjectModuleWidget({
       name: 'Rekap Manday & Manpower', 
       desc: 'Operational Logs & Attendance',
       icon: BarChart3 
+    },
+    { 
+      id: 'gaji' as const, 
+      moduleId: 'm3',
+      name: 'Gaji & Rate', 
+      desc: 'Input & Riwayat Gaji Project',
+      icon: Wallet 
     },
     { 
       id: 'sp' as const, 
@@ -877,6 +885,13 @@ export function ProjectModuleWidget({
             </div>
             <MandaysRecapWidget role={role} filterProject={selectedProject} />
           </div>
+        )}
+        {activeTab === 'gaji' && (
+          selectedProject && selectedProject !== 'Semua' ? (
+            <ProjectSalaryWidget role={role} project={selectedProject} />
+          ) : (
+            <p className="text-xs text-slate-400 text-center py-6">Gaji & Rate diatur per project - pilih satu project dulu.</p>
+          )
         )}
         {activeTab === 'sp' && (
           <WarningLetterWidget role={role} detailed={true} filterProject={selectedProject} />
