@@ -319,8 +319,8 @@ export function ProjectModuleWidget({
     { 
       id: 'gaji' as const, 
       moduleId: 'm3',
-      name: 'Gaji & Rate', 
-      desc: 'Input & Riwayat Gaji Project',
+      name: 'Gaji & Posisi', 
+      desc: 'Posisi, Gaji & Riwayatnya',
       icon: Wallet 
     },
     { 
@@ -890,7 +890,7 @@ export function ProjectModuleWidget({
           selectedProject && selectedProject !== 'Semua' ? (
             <ProjectSalaryWidget role={role} project={selectedProject} />
           ) : (
-            <p className="text-xs text-slate-400 text-center py-6">Gaji & Rate diatur per project - pilih satu project dulu.</p>
+            <p className="text-xs text-slate-400 text-center py-6">Gaji & Posisi diatur per project - pilih satu project dulu.</p>
           )
         )}
         {activeTab === 'sp' && (

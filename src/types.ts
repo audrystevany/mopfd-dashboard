@@ -66,6 +66,9 @@ export interface Manpower {
   shift?: 'Pagi' | 'Siang' | 'Pagi & Siang'; // hanya relevan untuk karyawan harian pada data absensi
   overtimeHours: number;
   allowanceGiven?: boolean; // Allowance diberikan di hari/absensi ini - khusus karyawan Harian
+  // Khusus record absensi: siapa (nama user login) & kapan terakhir diubah.
+  updatedBy?: string;
+  updatedAt?: string;
   // Rate di bawah ini hanya dipakai buat TAMPILAN/referensi cepat (mis. di
   // Basis Data Payroll) - sumber kebenaran (master) ada di Employee.dailyRate
   // dkk, diedit dari Database Karyawan.
@@ -136,6 +139,9 @@ export interface SalaryHistoryEntry {
   // null/undefined = rate DEFAULT employee ini. Terisi = rate ini KHUSUS
   // berlaku utk employee+project ini (lihat lib/rateResolver.ts).
   project?: string | null;
+  // Posisi/jabatan di project ini selama periode ini. Satu orang boleh punya
+  // >1 posisi di project yang sama (masing-masing gaji sendiri).
+  position?: string | null;
   effectiveFrom: string;       // YYYY-MM-DD
   effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
   isActive: boolean;
@@ -160,6 +166,9 @@ export interface RateHistoryEntry {
   // null/undefined = rate DEFAULT employee ini. Terisi = rate ini KHUSUS
   // berlaku utk employee+project ini (lihat lib/rateResolver.ts).
   project?: string | null;
+  // Posisi/jabatan di project ini selama periode ini. Satu orang boleh punya
+  // >1 posisi di project yang sama (masing-masing gaji sendiri).
+  position?: string | null;
   effectiveFrom: string;       // YYYY-MM-DD
   effectiveTo: string | null;  // YYYY-MM-DD, null kalau masih aktif
   isActive: boolean;
@@ -208,4 +217,15 @@ export interface CertificationEntry {
 export interface CertificationState {
   certificationHistory: CertificationEntry[];
   setCertificationHistory: (certs: CertificationEntry[] | ((prev: CertificationEntry[]) => CertificationEntry[])) => void;
+}
+// Satu baris riwayat perubahan absensi (dicatat server tiap kali absensi disimpan).
+export interface AttendanceLogEntry {
+  id: string;
+  date: string;
+  employeeId: string;
+  name: string;
+  project: string;
+  changes: string;    // mis. "Status: Tidak Hadir → Hadir; Shift: - → Pagi"
+  changedBy: string;  // nama user yang mengubah
+  createdAt: string;  // ISO datetime
 }

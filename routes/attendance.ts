@@ -2,6 +2,8 @@ import { Router } from "express";
 import {
   getAttendance,
   upsertAttendance,
+  bulkUpsertAttendance,
+  getAttendanceLogs,
   deleteAttendance,
 } from "../controllers/attendanceController";
 
@@ -17,6 +19,17 @@ router.get(
   "/",
   authenticateToken,
   getAttendance
+);
+router.get(
+  "/logs",
+  authenticateToken,
+  getAttendanceLogs
+);
+router.post(
+  "/bulk",
+  authenticateToken,
+  requireRole(["Super Admin", "Admin"]),
+  bulkUpsertAttendance
 );
 router.post(
   "/",

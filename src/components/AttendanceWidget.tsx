@@ -14,8 +14,9 @@ import { CurrencyInput } from './CurrencyInput';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
-import { resolveHarianRate } from '../lib/rateResolver';
-import { Role, Manpower, WarningLetter } from '../types';
+import { resolveHarianRate, getPositionsOnDate } from '../lib/rateResolver';
+import { useSocket } from '../context/SocketContext';
+import { Role, Manpower, WarningLetter, AttendanceLogEntry } from '../types';
 import { STATUS_COLORS, COLORS } from './constants';
 
 // ============================================================================
@@ -260,6 +261,16 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // yang kebetulan udah punya baris absensi tersimpan). Yang belum pernah
   // diisi otomatis dianggap "Tidak Hadir" (default), bukan nggak kehitung
   // sama sekali.
+  // Posisi-posisi yang berlaku utk orang ini di project ini PADA tanggal itu
+  // (diisi di Modul Proyek -> Gaji & Posisi). Kalau >1, admin milih posisi
+  // yang dikerjakan hari itu - disimpan di kolom `role` record absensi, dan
+  // rate-nya ikut posisi itu.
+  const getPositionsFor = (m: Pick<Manpower, 'id' | 'employeeType'>, date: string): string[] => {
+    if (!selectedProject) return [];
+    const source = getEmployeeType(m as Manpower) === 'Bulanan' ? salaryHistory : rateHistory;
+    return getPositionsOnDate(source, m.id, selectedProject, date);
+  };
+
   const getRosterForDate = (date: string): Manpower[] => {
     if (!selectedProject) return [];
     const dayData = history.find(h => h.date === date);
@@ -270,6 +281,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         if (override) return override;
         return {
           ...m,
+          role: getPositionsFor(m, date)[0] || m.role,
           project: selectedProject,
           status: 'Tidak Hadir' as const,
           shift: undefined,
@@ -293,6 +305,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         if (override) return override;
         return {
           ...m,
+          role: getPositionsFor(m, date)[0] || m.role,
           project: selectedProject,
           status: 'Tidak Hadir' as const,
           shift: undefined,
@@ -325,131 +338,144 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // "berhasil diubah" padahal nggak pernah kesimpen ke database - dan ilang
   // lagi begitu aplikasi ditutup/dibuka ulang. Sekarang tiap handler di
   // bawah nunggu hasil promise ini dan kasih tau ADMIN kalau gagal.
-  const syncAttendanceToBackend = (date: string, person: Manpower) => {
-    return api.post('/api/attendance', {
-        date,
-        employeeId: person.id,
-        name: person.name,
-        role: person.role,
-        project: person.project,
-        employeeType: person.employeeType || null,
-        status: person.status,
-        shift: person.shift || null,
-        overtimeHours: person.overtimeHours || 0,
-        allowanceGiven: !!person.allowanceGiven,
+  const attendancePayload = (date: string, person: Manpower) => ({
+    date,
+    employeeId: person.id,
+    name: person.name,
+    role: person.role,
+    project: person.project,
+    employeeType: person.employeeType || null,
+    status: person.status,
+    shift: person.shift || null,
+    overtimeHours: person.overtimeHours || 0,
+    allowanceGiven: !!person.allowanceGiven,
+  });
+  const syncAttendanceToBackend = (date: string, person: Manpower) =>
+    api.post('/api/attendance', attendancePayload(date, person));
+
+  // ---- Riwayat perubahan absensi (siapa ngubah apa & kapan) utk tanggal +
+  // project yang lagi dibuka. Dicatat SERVER (nama user diambil dari akun
+  // login), di sini cuma ditampilkan.
+  const { socket } = useSocket();
+  const [attendanceLogs, setAttendanceLogs] = useState<AttendanceLogEntry[]>([]);
+  const [showLogs, setShowLogs] = useState(false);
+  const fetchLogs = React.useCallback(() => {
+    if (!selectedDate || !selectedProject) return;
+    api.get(`/api/attendance/logs?date=${encodeURIComponent(selectedDate)}&project=${encodeURIComponent(selectedProject)}`)
+      .then((data: AttendanceLogEntry[]) => setAttendanceLogs(data))
+      .catch((err) => console.error('Gagal ambil riwayat absensi:', err));
+  }, [selectedDate, selectedProject]);
+  React.useEffect(() => {
+    setAttendanceLogs([]);
+    fetchLogs();
+  }, [fetchLogs]);
+  React.useEffect(() => {
+    if (!socket) return;
+    const onLog = (log: AttendanceLogEntry) => {
+      if (log.date === selectedDate && log.project === selectedProject) {
+        setAttendanceLogs((prev) => (prev.some((l) => l.id === log.id) ? prev : [log, ...prev]));
+      }
+    };
+    socket.on('attendance-log:created', onLog);
+    return () => { socket.off('attendance-log:created', onLog); };
+  }, [socket, selectedDate, selectedProject]);
+
+  // Checklist: karyawan yang dicentang buat diubah statusnya sekaligus.
+  // Direset tiap ganti tanggal/proyek/tab biar nggak nyangkut ke hari lain.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  React.useEffect(() => { setSelectedIds(new Set()); }, [selectedDate, selectedProject, viewMode]);
+
+  // Terapkan patch ke beberapa orang SEKALIGUS di state lokal (1x setHistory).
+  // Match id DAN project - orang yang sama bisa punya record lain di proyek
+  // lain pada tanggal yang sama, jangan sampai ketimpa.
+  const applyLocal = (date: string, updates: Manpower[]) => {
+    setHistory(prev => {
+      const idx = prev.findIndex(h => h.date === date);
+      if (idx < 0) return [...prev, { date, records: updates }].sort((a, b) => b.date.localeCompare(a.date));
+      let records = prev[idx].records;
+      updates.forEach((u) => {
+        const exists = records.some(m => m.id === u.id && m.project === u.project);
+        records = exists ? records.map(m => (m.id === u.id && m.project === u.project) ? u : m) : [...records, u];
       });
+      const next = [...prev];
+      next[idx] = { ...next[idx], records };
+      return next;
+    });
   };
 
-  const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
+  // Simpan 1 orang (dipanggil semua handler per baris). Upsert: kalau record
+  // buat orang ini di tanggal tsb belum ada (tadinya cuma "virtual" dari
+  // roster), otomatis dibuatkan. Abis sukses, info "terakhir diubah oleh"
+  // diambil dari balasan server + riwayat di-refresh.
+  const savePerson = (id: string, patch: Partial<Manpower>, successText?: string) => {
     if (!selectedDate) return;
     const person = currentRecords.find(m => m.id === id);
     if (!person) return;
-    // Shift cuma relevan buat status Hadir (nentuin 50%/100% gaji harian).
-    // Overtime tetap relevan buat Hadir & Standby, direset kalau Cuti/Tidak Hadir.
-    const isWorking = nextStatus === 'Hadir' || nextStatus === 'Standby';
-    const patch = nextStatus === 'Hadir'
+    const date = selectedDate;
+    const updated = { ...person, ...patch };
+    applyLocal(date, [updated]);
+    syncAttendanceToBackend(date, updated)
+      .then((saved: any) => {
+        applyLocal(date, [{ ...updated, updatedBy: saved?.updatedBy || undefined, updatedAt: saved?.updatedAt || undefined }]);
+        fetchLogs();
+        if (successText) triggerNotification(successText);
+      })
+      .catch((err) => {
+        console.error('Gagal simpan absensi ke backend:', err);
+        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
+      });
+  };
+
+  // Shift cuma relevan buat status Hadir (nentuin 50%/100% gaji harian).
+  // Overtime tetap relevan buat Hadir & Standby, direset kalau Cuti/Tidak Hadir.
+  const statusPatch = (person: Manpower, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir'): Partial<Manpower> =>
+    nextStatus === 'Hadir'
       ? { status: nextStatus, shift: person.shift || 'Pagi' as const }
-      : isWorking
+      : nextStatus === 'Standby'
         ? { status: nextStatus, shift: undefined }
         : { status: nextStatus, shift: undefined, overtimeHours: 0 };
-    setHistory(prev => {
-      const idx = prev.findIndex(h => h.date === selectedDate);
-      if (idx >= 0) {
-        // Match id DAN project - orang yang sama bisa punya record lain di
-        // proyek lain pada tanggal yang sama, jangan sampai ketimpa.
-        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
-        const records = exists
-          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, ...patch } : m)
-          : [...prev[idx].records, { ...person, ...patch }];
-        const next = [...prev];
-        next[idx] = { ...next[idx], records };
-        return next;
-      }
-      return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
-    });
-    syncAttendanceToBackend(selectedDate, { ...person, ...patch })
-      .then(() => triggerNotification(`Status berhasil diubah menjadi ${nextStatus}`))
-      .catch((err) => {
-        console.error('Gagal simpan absensi (status) ke backend:', err);
-        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
-      });
-  };
 
-  const handleShiftChange = (id: string, nextShift: 'Pagi' | 'Siang' | 'Pagi & Siang') => {
-    if (!selectedDate) return;
+  const handleStatusChange = (id: string, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
     const person = currentRecords.find(m => m.id === id);
     if (!person) return;
-    setHistory(prev => {
-      const idx = prev.findIndex(h => h.date === selectedDate);
-      if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
-        const records = exists
-          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, shift: nextShift } : m)
-          : [...prev[idx].records, { ...person, shift: nextShift }];
-        const next = [...prev];
-        next[idx] = { ...next[idx], records };
-        return next;
-      }
-      return [...prev, { date: selectedDate, records: [{ ...person, shift: nextShift }] }].sort((a, b) => b.date.localeCompare(a.date));
-    });
-    syncAttendanceToBackend(selectedDate, { ...person, shift: nextShift })
-      .then(() => triggerNotification(`Shift berhasil diubah menjadi ${nextShift}`))
-      .catch((err) => {
-        console.error('Gagal simpan absensi (shift) ke backend:', err);
-        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
-      });
+    savePerson(id, statusPatch(person, nextStatus), `Status berhasil diubah menjadi ${nextStatus}`);
   };
 
-  const handleOvertimeChange = (id: string, hours: number) => {
-    if (!selectedDate) return;
-    const person = currentRecords.find(m => m.id === id);
-    if (!person) return;
-    setHistory(prev => {
-      const idx = prev.findIndex(h => h.date === selectedDate);
-      if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
-        const records = exists
-          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, overtimeHours: hours } : m)
-          : [...prev[idx].records, { ...person, overtimeHours: hours }];
-        const next = [...prev];
-        next[idx] = { ...next[idx], records };
-        return next;
-      }
-      return [...prev, { date: selectedDate, records: [{ ...person, overtimeHours: hours }] }].sort((a, b) => b.date.localeCompare(a.date));
-    });
-    syncAttendanceToBackend(selectedDate, { ...person, overtimeHours: hours })
-      .then(() => triggerNotification(`Overtime berhasil diubah menjadi ${hours} jam`))
-      .catch((err) => {
-        console.error('Gagal simpan absensi (overtime) ke backend:', err);
-        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ubah lagi.`, 'error');
-      });
-  };
+  const handleShiftChange = (id: string, nextShift: 'Pagi' | 'Siang' | 'Pagi & Siang') =>
+    savePerson(id, { shift: nextShift }, `Shift berhasil diubah menjadi ${nextShift}`);
+
+  const handleOvertimeChange = (id: string, hours: number) =>
+    savePerson(id, { overtimeHours: hours }, `Overtime berhasil diubah menjadi ${hours} jam`);
 
   // Toggle Allowance "diberikan" buat tanggal & orang ini aja - dijumlahkan
   // ke Gaji Harian di Gaji Harian & Kasbon kalau dicentang. Nominal
-  // Allowance-nya sendiri diambil dari master Database Karyawan.
-  const updateAllowance = (id: string, given: boolean) => {
+  // Allowance-nya ikut rate project + posisi hari itu.
+  const updateAllowance = (id: string, given: boolean) => savePerson(id, { allowanceGiven: given });
+
+  // Ganti posisi yang dikerjakan hari itu (kalau orangnya punya >1 posisi di
+  // project ini) - rate gaji hari itu ikut posisi ini.
+  const handlePositionChange = (id: string, position: string) =>
+    savePerson(id, { role: position }, `Posisi berhasil diubah menjadi ${position}`);
+
+  // Ubah status SEMUA yang dicentang sekaligus (1 request ke server).
+  const handleBulkStatus = (nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
     if (!selectedDate) return;
-    const person = currentRecords.find(m => m.id === id);
-    if (!person) return;
-    const patch = { allowanceGiven: given };
-    setHistory(prev => {
-      const idx = prev.findIndex(h => h.date === selectedDate);
-      if (idx >= 0) {
-        const exists = prev[idx].records.some(m => m.id === id && m.project === person.project);
-        const records = exists
-          ? prev[idx].records.map(m => (m.id === id && m.project === person.project) ? { ...m, ...patch } : m)
-          : [...prev[idx].records, { ...person, ...patch }];
-        const next = [...prev];
-        next[idx] = { ...next[idx], records };
-        return next;
-      }
-      return [...prev, { date: selectedDate, records: [{ ...person, ...patch }] }].sort((a, b) => b.date.localeCompare(a.date));
-    });
-    syncAttendanceToBackend(selectedDate, { ...person, ...patch })
+    const date = selectedDate;
+    const targets = currentRecords.filter(m => selectedIds.has(m.id));
+    if (targets.length === 0) return;
+    const updates = targets.map(m => ({ ...m, ...statusPatch(m, nextStatus) }));
+    applyLocal(date, updates);
+    api.post('/api/attendance/bulk', { records: updates.map(u => attendancePayload(date, u)) })
+      .then((saved: any[]) => {
+        const byId = new Map((saved || []).map((r) => [r.employeeId, r]));
+        applyLocal(date, updates.map(u => ({ ...u, updatedBy: byId.get(u.id)?.updatedBy || undefined, updatedAt: byId.get(u.id)?.updatedAt || undefined })));
+        fetchLogs();
+        setSelectedIds(new Set());
+        triggerNotification(`${updates.length} karyawan ditandai ${nextStatus}`);
+      })
       .catch((err) => {
-        console.error('Gagal simpan absensi (allowance) ke backend:', err);
-        triggerNotification(`GAGAL simpan Allowance ke database: ${err.message}. Coba ubah lagi.`, 'error');
+        console.error('Gagal simpan absensi massal ke backend:', err);
+        triggerNotification(`GAGAL simpan ke database: ${err.message}. Coba ulangi lagi.`, 'error');
       });
   };
 
@@ -527,21 +553,23 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
   // PERTAMA yang tanggalnya cocok tanpa lihat project - jadi karyawan yang
   // punya rate Default + rate Project A di tanggal yang sama bisa kehitung
   // pakai rate Default di rekap Project A.
-  const getRateForDate = (employeeId: string, date: string, project: string | null = selectedProject) =>
-    resolveHarianRate(employees.find(x => x.id === employeeId), rateHistory, employeeId, date, project);
+  const getRateForDate = (employeeId: string, date: string, project: string | null = selectedProject, position?: string | null) =>
+    resolveHarianRate(employees.find(x => x.id === employeeId), rateHistory, employeeId, date, project, position);
 
   // Sama kayak getRateForDate di atas, tapi buat karyawan BULANAN - dibaca
   // dari Riwayat Gaji (salaryHistory) dgn prioritas project yang sama.
   // Resolusinya per TANGGAL (bukan per bulan) biar kalau gaji berubah di
   // tengah bulan, tiap hari tetap kena nominal yang berlaku di hari itu.
-  const getSalaryRateForDate = (employeeId: string, date: string, project: string | null = selectedProject) => {
+  const getSalaryRateForDate = (employeeId: string, date: string, project: string | null = selectedProject, position?: string | null) => {
     const emp = employees.find(x => x.id === employeeId);
     const effective = (x: { effectiveFrom: string; effectiveTo?: string | null }) =>
       x.effectiveFrom <= date && (x.effectiveTo == null || x.effectiveTo >= date);
     const latest = <T extends { effectiveFrom: string }>(list: T[]) =>
       list.reduce<T | undefined>((a, b) => (!a || b.effectiveFrom >= a.effectiveFrom ? b : a), undefined);
     const forEmp = salaryHistory.filter(s => s.manpowerId === employeeId && effective(s));
-    const entry = (project ? latest(forEmp.filter(s => s.project === project)) : undefined)
+    const inProject = project ? forEmp.filter(s => s.project === project) : [];
+    const entry = (position ? latest(inProject.filter(s => s.position === position)) : undefined)
+      || latest(inProject)
       || latest(forEmp.filter(s => s.project == null));
     if (entry) {
       // Baris Riwayat Gaji LAMA (dibuat sebelum standbyRate/overtimeRate/
@@ -567,7 +595,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     if (!selectedProject) return [];
     const map = new Map<string, {
       groupKey: string; id: string; name: string; role: string; employeeType: 'Harian' | 'Bulanan';
-      records: { date: string; status: string; shift?: string; overtimeHours?: number; allowanceGiven?: boolean }[];
+      records: { date: string; role?: string; status: string; shift?: string; overtimeHours?: number; allowanceGiven?: boolean }[];
     }>();
     period.dates.forEach(date => {
       const h = history.find(x => x.date === date);
@@ -579,7 +607,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
           map.set(groupKey, { groupKey, id: r.id, name: r.name, role: r.role, employeeType: type, records: [] });
         }
         map.get(groupKey)!.records.push({
-          date, status: r.status, shift: r.shift,
+          date, role: r.role, status: r.status, shift: r.shift,
           overtimeHours: r.overtimeHours || 0,
           allowanceGiven: !!r.allowanceGiven,
         });
@@ -607,9 +635,9 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
           // Harian - soalnya kolom Allowance sekarang muncul juga di absensi
           // Bulanan (dicentang per hari, bukan otomatis flat sebulan).
           const periodEndDate = period.dates[period.dates.length - 1] || sortedRecords[sortedRecords.length - 1]?.date || toDateStr(new Date());
-          gajiHarian = getSalaryRateForDate(e.id, periodEndDate).basicSalary;
+          gajiHarian = getSalaryRateForDate(e.id, periodEndDate, selectedProject, sortedRecords[sortedRecords.length - 1]?.role).basicSalary;
           sortedRecords.forEach(r => {
-            const rate = getSalaryRateForDate(e.id, r.date);
+            const rate = getSalaryRateForDate(e.id, r.date, selectedProject, r.role);
             if (r.status === 'Standby') gajiStandby += rate.standbyRate;
             if ((r.status === 'Hadir' || r.status === 'Standby')) {
               if ((r.overtimeHours || 0) > 0) gajiOvertime += ((r.overtimeHours || 0) / 0.5) * rate.overtimeRate;
@@ -619,7 +647,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
         } else {
           // Karyawan HARIAN: semuanya dihitung per hari sesuai absensi.
           sortedRecords.forEach(r => {
-            const rate = getRateForDate(e.id, r.date);
+            const rate = getRateForDate(e.id, r.date, selectedProject, r.role);
             if (r.status === 'Hadir') {
               const pct = r.shift === 'Pagi & Siang' ? 1 : (r.shift === 'Pagi' || r.shift === 'Siang') ? 0.5 : 0;
               gajiHarian += (rate.dailyRate || 0) * pct;
@@ -653,18 +681,18 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     employeeId: string,
     type: 'Harian' | 'Bulanan',
     date: string,
-    record: { status: string; shift?: string; overtimeHours?: number; allowanceGiven?: boolean }
+    record: { role?: string; status: string; shift?: string; overtimeHours?: number; allowanceGiven?: boolean }
   ) => {
     let gajiHarian = 0, gajiStandby = 0, gajiOvertime = 0, gajiAllowance = 0;
     if (type === 'Bulanan') {
-      const rate = getSalaryRateForDate(employeeId, date);
+      const rate = getSalaryRateForDate(employeeId, date, selectedProject, record.role);
       if (record.status === 'Standby') gajiStandby += rate.standbyRate;
       if (record.status === 'Hadir' || record.status === 'Standby') {
         if ((record.overtimeHours || 0) > 0) gajiOvertime += ((record.overtimeHours || 0) / 0.5) * rate.overtimeRate;
         if (record.allowanceGiven) gajiAllowance += rate.allowance || 0;
       }
     } else {
-      const rate = getRateForDate(employeeId, date);
+      const rate = getRateForDate(employeeId, date, selectedProject, record.role);
       if (record.status === 'Hadir') {
         const pct = record.shift === 'Pagi & Siang' ? 1 : (record.shift === 'Pagi' || record.shift === 'Siang') ? 0.5 : 0;
         gajiHarian += (rate.dailyRate || 0) * pct;
@@ -1114,23 +1142,75 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                   </div>
                                 </div>
 
+                                {/* Aksi massal: centang beberapa/semua karyawan, lalu tandai
+                                    statusnya sekaligus. Status per orang tetap bisa diubah
+                                    satu-satu lewat dropdown di tiap baris. */}
+                                <div className="flex flex-wrap items-center gap-2 mb-2">
+                                  <span className="text-[10px] font-bold text-slate-500">
+                                    {selectedIds.size > 0 ? `${selectedIds.size} dipilih` : 'Centang karyawan untuk ubah status sekaligus'}
+                                  </span>
+                                  {selectedIds.size > 0 && (
+                                    <>
+                                      {(['Hadir', 'Standby', 'Cuti', 'Tidak Hadir'] as const).map((st) => (
+                                        <button
+                                          key={st}
+                                          onClick={() => handleBulkStatus(st)}
+                                          className={cn(
+                                            "px-2.5 py-1 rounded text-[10px] font-bold transition-colors",
+                                            st === 'Hadir' && "bg-emerald-600 hover:bg-emerald-700 text-white",
+                                            st === 'Standby' && "bg-purple-100 hover:bg-purple-200 text-purple-800",
+                                            st === 'Cuti' && "bg-amber-100 hover:bg-amber-200 text-amber-800",
+                                            st === 'Tidak Hadir' && "bg-rose-100 hover:bg-rose-200 text-rose-800"
+                                          )}
+                                        >
+                                          Tandai {st}
+                                        </button>
+                                      ))}
+                                      <button onClick={() => setSelectedIds(new Set())} className="px-2.5 py-1 rounded text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600">
+                                        Batal Pilih
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+
                                 <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
                                   <table className="w-full text-left border-collapse">
                                     <thead>
                                       <tr className="bg-slate-100 border-b border-slate-200 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
+                                        <th className="py-2.5 px-3 w-8">
+                                          {(() => {
+                                            const allChecked = filteredList.length > 0 && filteredList.every(m => selectedIds.has(m.id));
+                                            const someChecked = filteredList.some(m => selectedIds.has(m.id));
+                                            return (
+                                              <input
+                                                type="checkbox"
+                                                title="Pilih semua"
+                                                checked={allChecked}
+                                                ref={(el) => { if (el) el.indeterminate = someChecked && !allChecked; }}
+                                                onChange={(e) => setSelectedIds(prev => {
+                                                  const next = new Set(prev);
+                                                  filteredList.forEach(m => (e.target.checked ? next.add(m.id) : next.delete(m.id)));
+                                                  return next;
+                                                })}
+                                                className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                              />
+                                            );
+                                          })()}
+                                        </th>
                                         <th className="py-2.5 px-3">ID</th>
                                         <th className="py-2.5 px-3">Nama Manpower</th>
-                                        <th className="py-2.5 px-3">Role</th>
+                                        <th className="py-2.5 px-3">Posisi</th>
                                         {viewMode === 'harian' && <th className="py-2.5 px-3 text-center">Shift</th>}
                                         <th className="py-2.5 px-3 text-center">Status</th>
                                         <th className="py-2.5 px-3 text-center">Overtime</th>
                                         <th className="py-2.5 px-3 text-center">Allowance</th>
+                                        <th className="py-2.5 px-3">Terakhir Diubah</th>
                                       </tr>
                                     </thead>
                                     <tbody className="text-[11px] font-medium divide-y divide-slate-100">
                                       {filteredList.length === 0 ? (
                                         <tr>
-                                          <td colSpan={viewMode === 'harian' ? 7 : 6} className="py-8 text-center text-slate-400 font-medium">
+                                          <td colSpan={viewMode === 'harian' ? 9 : 8} className="py-8 text-center text-slate-400 font-medium">
                                             Belum ada karyawan {activeEmployeeType.toLowerCase()} yang terdaftar di proyek ini.
                                           </td>
                                         </tr>
@@ -1138,7 +1218,19 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                         filteredList.map((m) => {
                                           const isWorking = m.status === 'Hadir' || m.status === 'Standby';
                                           return (
-                                          <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
+                                          <tr key={m.id} className={cn("hover:bg-slate-50/50 transition-colors", selectedIds.has(m.id) && "bg-blue-50/50")}>
+                                            <td className="py-2 px-3">
+                                              <input
+                                                type="checkbox"
+                                                checked={selectedIds.has(m.id)}
+                                                onChange={(e) => setSelectedIds(prev => {
+                                                  const next = new Set(prev);
+                                                  if (e.target.checked) next.add(m.id); else next.delete(m.id);
+                                                  return next;
+                                                })}
+                                                className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                              />
+                                            </td>
                                             <td className="py-2 px-3 font-mono font-bold text-slate-400 text-[10px]">{m.id}</td>
                                             <td className="py-2 px-3">
                                               <button onClick={() => setEmployeeDetailTarget(m.id)} className="font-bold text-slate-800 block hover:text-blue-600 hover:underline transition-colors text-left cursor-pointer">{m.name}</button>
@@ -1150,7 +1242,23 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                               })()}
                                             </td>
                                             <td className="py-2 px-3">
-                                              <span className="text-slate-700 block">{m.role}</span>
+                                              {(() => {
+                                                // >1 posisi aktif di project ini hari itu -> pilih posisi
+                                                // yang dikerjakan (rate ikut posisi ini).
+                                                const positions = selectedDate ? getPositionsFor(m, selectedDate) : [];
+                                                const options = positions.includes(m.role) ? positions : [m.role, ...positions];
+                                                return positions.length > 1 ? (
+                                                  <select
+                                                    value={m.role}
+                                                    onChange={(e) => handlePositionChange(m.id, e.target.value)}
+                                                    className="px-2 py-1 rounded text-[10px] font-bold border-none focus:ring-2 focus:ring-blue-500 cursor-pointer outline-none shadow-sm bg-indigo-50 text-indigo-700"
+                                                  >
+                                                    {options.map(o => <option key={o} value={o}>{o}</option>)}
+                                                  </select>
+                                                ) : (
+                                                  <span className="text-slate-700 block">{m.role}</span>
+                                                );
+                                              })()}
                                             </td>
                                             {viewMode === 'harian' && (
                                               <td className="py-2 px-3 text-center">
@@ -1219,6 +1327,16 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                                   <span className="text-slate-300">-</span>
                                                 )}
                                               </td>
+                                            <td className="py-2 px-3 text-[10px] text-slate-500 whitespace-nowrap">
+                                              {m.updatedBy ? (
+                                                <>
+                                                  <span className="font-bold text-slate-700 block">{m.updatedBy}</span>
+                                                  {m.updatedAt && <span className="font-mono">{new Date(m.updatedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+                                                </>
+                                              ) : (
+                                                <span className="text-slate-300">-</span>
+                                              )}
+                                            </td>
                                           </tr>
                                           );
                                         })
@@ -1229,6 +1347,43 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
                                 <div className="flex items-center justify-between mt-2 text-[10px] text-slate-400 font-mono font-medium">
                                   <span>Menampilkan {filteredList.length} dari {currentRecords.length} manpower</span>
                                   <span>Live Sync Active</span>
+                                </div>
+
+                                {/* Riwayat perubahan absensi tanggal ini (siapa, kapan, apa). */}
+                                <div className="mt-3 border border-slate-200 rounded-xl bg-white">
+                                  <button
+                                    onClick={() => setShowLogs(v => !v)}
+                                    className="w-full flex items-center justify-between px-3 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 rounded-xl"
+                                  >
+                                    <span>Riwayat Perubahan Absensi ({attendanceLogs.length})</span>
+                                    {showLogs ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                  </button>
+                                  {showLogs && (
+                                    <div className="overflow-x-auto border-t border-slate-100">
+                                      <table className="w-full text-left border-collapse">
+                                        <thead>
+                                          <tr className="bg-slate-50 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
+                                            <th className="py-2 px-3">Waktu</th>
+                                            <th className="py-2 px-3">Diubah Oleh</th>
+                                            <th className="py-2 px-3">Karyawan</th>
+                                            <th className="py-2 px-3">Perubahan</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="text-[10px] divide-y divide-slate-100">
+                                          {attendanceLogs.length === 0 ? (
+                                            <tr><td colSpan={4} className="py-4 text-center text-slate-400">Belum ada perubahan tercatat di tanggal ini.</td></tr>
+                                          ) : attendanceLogs.map(log => (
+                                            <tr key={log.id}>
+                                              <td className="py-1.5 px-3 font-mono text-slate-500 whitespace-nowrap">{new Date(log.createdAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+                                              <td className="py-1.5 px-3 font-bold text-slate-700 whitespace-nowrap">{log.changedBy}</td>
+                                              <td className="py-1.5 px-3 text-slate-700 whitespace-nowrap">{log.name}</td>
+                                              <td className="py-1.5 px-3 text-slate-600">{log.changes}</td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </td>

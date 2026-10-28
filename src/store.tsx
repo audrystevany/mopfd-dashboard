@@ -192,6 +192,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             dailyRate: r.dailyRate ?? undefined,
             standbyRate: r.standbyRate ?? undefined,
             overtimeRate: r.overtimeRate ?? undefined,
+            updatedBy: r.updatedBy || undefined,
+            updatedAt: r.updatedAt || undefined,
           };
           if (!grouped.has(r.date)) grouped.set(r.date, []);
           grouped.get(r.date)!.push(record);
@@ -304,6 +306,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           overtimeRate: r.overtimeRate,
           allowance: r.allowance,
           project: r.project ?? null,
+          position: r.position ?? null,
           effectiveFrom: r.effectiveFrom,
           effectiveTo: r.effectiveTo || null,
           isActive: r.isActive,
@@ -328,6 +331,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           overtimeRate: s.overtimeRate || 0,
           allowance: s.allowance || 0,
           project: s.project ?? null,
+          position: s.position ?? null,
           effectiveFrom: s.effectiveFrom,
           effectiveTo: s.effectiveTo || null,
           isActive: s.isActive,
@@ -514,12 +518,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         id: r.employeeId, name: r.name, role: r.role, project: r.project, employeeType: r.employeeType || undefined,
         status: r.status, shift: r.shift || undefined, overtimeHours: r.overtimeHours || 0,
         allowanceGiven: !!r.allowanceGiven, dailyRate: r.dailyRate ?? undefined, standbyRate: r.standbyRate ?? undefined,
-        overtimeRate: r.overtimeRate ?? undefined,
+        overtimeRate: r.overtimeRate ?? undefined, updatedBy: r.updatedBy || undefined, updatedAt: r.updatedAt || undefined,
       };
       setAttendanceHistory((prev) => {
         const idx = prev.findIndex((d) => d.date === r.date);
         if (idx >= 0) {
-          const recs = upsertBy(prev[idx].records, record, (x) => x.id);
+          // Kunci id + project: orang yang sama bisa punya absensi di project
+          // lain pada tanggal yang sama - jangan sampai saling timpa.
+          const recs = upsertBy(prev[idx].records, record, (x) => `${x.id}|${x.project}`);
           const next = [...prev];
           next[idx] = { ...next[idx], records: recs };
           return next;
@@ -527,9 +533,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return [...prev, { date: r.date, records: [record] }].sort((a, b) => b.date.localeCompare(a.date));
       });
     };
-    const onAttendanceDeleted = (p: { date: string; employeeId: string }) => {
+    const onAttendanceDeleted = (p: { date: string; employeeId: string; project?: string }) => {
       setAttendanceHistory((prev) => prev.map((d) =>
-        d.date === p.date ? { ...d, records: d.records.filter((r) => r.id !== p.employeeId) } : d
+        d.date === p.date ? { ...d, records: d.records.filter((r) => !(r.id === p.employeeId && (!p.project || r.project === p.project))) } : d
       ));
     };
 
@@ -583,14 +589,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     // ---- Salary History ----
     const onSalaryHistoryChange = (s: any) => {
-      const mapped: SalaryHistoryEntry = { id: s.entryId, manpowerId: s.employeeId, amount: s.amount, standbyRate: s.standbyRate || 0, overtimeRate: s.overtimeRate || 0, allowance: s.allowance || 0, project: s.project ?? null, effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, isActive: s.isActive, reason: s.reason || undefined, changedBy: s.changedBy, changedAt: s.changedAt };
+      const mapped: SalaryHistoryEntry = { id: s.entryId, manpowerId: s.employeeId, amount: s.amount, standbyRate: s.standbyRate || 0, overtimeRate: s.overtimeRate || 0, allowance: s.allowance || 0, project: s.project ?? null, position: s.position ?? null, effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, isActive: s.isActive, reason: s.reason || undefined, changedBy: s.changedBy, changedAt: s.changedAt };
       setSalaryHistory((prev) => upsertBy(prev, mapped, (x) => x.id));
     };
     const onSalaryHistoryDeleted = (p: { id: string }) => setSalaryHistory((prev) => removeBy(prev, p.id, (x) => x.id));
 
     // ---- Rate History ----
     const onRateHistoryChange = (r: any) => {
-      const mapped: RateHistoryEntry = { id: r.entryId, manpowerId: r.employeeId, dailyRate: r.dailyRate, standbyRate: r.standbyRate, overtimeRate: r.overtimeRate, allowance: r.allowance, project: r.project ?? null, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo || null, isActive: r.isActive, changedBy: r.changedBy, changedAt: r.changedAt };
+      const mapped: RateHistoryEntry = { id: r.entryId, manpowerId: r.employeeId, dailyRate: r.dailyRate, standbyRate: r.standbyRate, overtimeRate: r.overtimeRate, allowance: r.allowance, project: r.project ?? null, position: r.position ?? null, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo || null, isActive: r.isActive, changedBy: r.changedBy, changedAt: r.changedAt };
       setRateHistory((prev) => upsertBy(prev, mapped, (x) => x.id));
     };
     const onRateHistoryDeleted = (p: { id: string }) => setRateHistory((prev) => removeBy(prev, p.id, (x) => x.id));

@@ -32,6 +32,7 @@ export type ResourceName =
   | "employee"
   | "manpower"
   | "attendance"
+  | "attendance-log"
   | "warning-letter"
   | "invoice"
   | "paklaring"

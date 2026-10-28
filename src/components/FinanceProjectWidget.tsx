@@ -12,6 +12,12 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role } from '../types';
 import { generateMonthlyBudgetTrend } from '../lib/budgetChart';
+import { resolveBulananRate, resolveHarianRate } from '../lib/rateResolver';
+
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // ============================================================================
 // Finance Project - ringkasan anggaran & realisasi per proyek.
@@ -29,7 +35,7 @@ const formatRupiahShort = (v: number) => `${(v / 1000000).toLocaleString('id-ID'
 const DEFAULT_BUDGET = 120000000;
 
 export function FinanceProjectWidget({ role }: { role: Role }) {
-  const { manpowerList, projectBudgets: budgets, setProjectBudgets: setBudgets } = useAppContext();
+  const { manpowerList, employees, salaryHistory, rateHistory, projectBudgets: budgets, setProjectBudgets: setBudgets } = useAppContext();
 
   const projects = useMemo(
     () => Array.from(new Set(manpowerList.map((m) => m.project))).filter(Boolean).sort(),
@@ -65,9 +71,16 @@ export function FinanceProjectWidget({ role }: { role: Role }) {
     const realisasi = manpowerList
       .filter((m) => m.project === p)
       .reduce((sum, m) => {
-        const basic = m.basicSalary || 0;
-        const allowance = m.allowance || 0;
-        const ot = (m.overtimeHours || 0) * (m.overtimeRate || 0);
+        // Rate project ini yang berlaku sekarang (Gaji & Posisi project ->
+        // Default -> master), bukan rate master m.basicSalary dkk.
+        const emp = employees.find((e) => e.id === m.id);
+        const today = todayLocal();
+        const rate = (emp?.employeeType || m.employeeType) === 'Bulanan'
+          ? resolveBulananRate(emp, salaryHistory, m.id, today.slice(0, 7), p)
+          : { amount: 0, ...resolveHarianRate(emp, rateHistory, m.id, today, p) };
+        const basic = rate.amount || 0;
+        const allowance = rate.allowance || 0;
+        const ot = (m.overtimeHours || 0) * (rate.overtimeRate || 0);
         return sum + basic + allowance + ot;
       }, 0);
     const budget = getBudget(p);

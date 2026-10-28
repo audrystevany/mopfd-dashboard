@@ -10,6 +10,12 @@ import { cn } from '../lib/utils';
 import { Role, Manpower, SalaryHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry } from '../types';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
+import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
+
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // ============================================================================
 // DATA LAYER
@@ -146,18 +152,29 @@ const METRIC_COLORS: Record<MetricType, string> = {
 };
 
 export function MandaysPayrollWidget({ role }: { role: Role }) {
-  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, availableProjects: refProjects, setEmployeeDetailTarget } = useAppContext();
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, rateHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, availableProjects: refProjects, setEmployeeDetailTarget } = useAppContext();
 
-  const roster: RosterPerson[] = useMemo(() => manpowerList.map((m) => ({
-    id: m.id,
-    name: m.name,
-    role: m.role,
-    project: m.project,
-    employeeType: m.employeeType === 'Harian' ? 'Harian' : 'Bulanan',
-    dailyRate: m.dailyRate || 0,
-    basicSalary: m.basicSalary || 0,
-    overtimeRate: m.overtimeRate || 0,
-  })), [manpowerList]);
+  // Rate per orang = rate project-nya yang berlaku sekarang (Gaji & Posisi
+  // project -> Default -> master), bukan rate master m.dailyRate dkk.
+  const roster: RosterPerson[] = useMemo(() => {
+    const today = todayLocal();
+    return manpowerList.map((m) => {
+      const emp = employees.find((e) => e.id === m.id);
+      const harian = resolveHarianRate(emp, rateHistory, m.id, today, m.project);
+      const bulanan = resolveBulananRate(emp, salaryHistory, m.id, today.slice(0, 7), m.project);
+      const isHarian = m.employeeType === 'Harian';
+      return {
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        project: m.project,
+        employeeType: isHarian ? 'Harian' : 'Bulanan',
+        dailyRate: harian.dailyRate || 0,
+        basicSalary: bulanan.amount || 0,
+        overtimeRate: (isHarian ? harian.overtimeRate : bulanan.overtimeRate) || 0,
+      };
+    });
+  }, [manpowerList, employees, rateHistory, salaryHistory]);
 
   const pool = useMemo(() => buildRealPool(roster, attendanceHistory), [roster, attendanceHistory]);
 

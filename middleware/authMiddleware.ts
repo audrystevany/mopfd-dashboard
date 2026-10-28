@@ -12,6 +12,7 @@ export interface AuthenticatedRequest extends Request {
   user?: {
     id: string;
     email: string;
+    name?: string | null;
     role: string;
   };
 }
@@ -53,6 +54,7 @@ export async function authenticateToken(
       select: {
         id: true,
         email: true,
+        name: true,
         role: true,
       },
     });
@@ -67,6 +69,7 @@ export async function authenticateToken(
     req.user = {
       id: user.id,
       email: user.email,
+      name: user.name,
       role: user.role,
     };
 

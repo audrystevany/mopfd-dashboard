@@ -12,11 +12,17 @@ import { Employee, RateHistoryEntry, SalaryHistoryEntry } from '../types';
 //   - `project` terisi = rate ini HANYA berlaku utk employee+project itu,
 //     dengan effectiveFrom/effectiveTo sendiri.
 //
-// Urutan resolusi utk (employeeId, project, tanggal):
-//   1. Entry `project`-nya SAMA, efektif di tanggal itu -> pakai ini.
-//   2. Kalau tidak ada, entry `project`-nya NULL (default), efektif di
+// Tiap entry project juga bisa punya `position` (posisi/jabatan) - satu orang
+// boleh punya >1 posisi di project yang sama, masing-masing gaji sendiri.
+// Posisi yang dipakai di absensi = kolom `role` di record absensi hari itu.
+//
+// Urutan resolusi utk (employeeId, project, posisi, tanggal):
+//   1. Entry project SAMA + posisi SAMA, efektif di tanggal itu -> pakai ini.
+//   2. Kalau tidak ada, entry project SAMA (posisi apa pun), efektif di
+//      tanggal itu -> pakai yang mulai paling baru.
+//   3. Kalau tidak ada, entry `project`-nya NULL (default), efektif di
 //      tanggal itu -> pakai ini (persis behavior SEBELUM fitur ini ada).
-//   3. Kalau masih tidak ada sama sekali -> fallback ke rate master Employee.
+//   4. Kalau masih tidak ada sama sekali -> fallback ke rate master Employee.
 // ============================================================================
 
 const isEffectiveOn = (effectiveFrom: string, effectiveTo: string | null | undefined, date: string) =>
@@ -24,6 +30,15 @@ const isEffectiveOn = (effectiveFrom: string, effectiveTo: string | null | undef
 
 const latestOf = <T extends { effectiveFrom: string }>(entries: T[]): T | undefined =>
   entries.length === 0 ? undefined : entries.reduce((a, b) => (a.effectiveFrom >= b.effectiveFrom ? a : b));
+
+// Langkah 1-2 di atas: entry project ini, utamakan yang posisinya cocok.
+const pickProjectEntry = <T extends { effectiveFrom: string; project?: string | null; position?: string | null }>(
+  entries: T[], project?: string | null, position?: string | null
+): T | undefined => {
+  if (!project) return undefined;
+  const inProject = entries.filter((e) => e.project === project);
+  return (position ? latestOf(inProject.filter((e) => e.position === position)) : undefined) || latestOf(inProject);
+};
 
 export interface EffectiveHarianRate {
   dailyRate: number;
@@ -38,11 +53,12 @@ export function resolveHarianRate(
   rateHistory: RateHistoryEntry[],
   employeeId: string,
   date: string,
-  project?: string | null
+  project?: string | null,
+  position?: string | null
 ): EffectiveHarianRate {
   const forEmployee = rateHistory.filter((r) => r.manpowerId === employeeId && isEffectiveOn(r.effectiveFrom, r.effectiveTo, date));
 
-  const projectSpecific = project ? latestOf(forEmployee.filter((r) => r.project === project)) : undefined;
+  const projectSpecific = pickProjectEntry(forEmployee, project, position);
   const defaultEntry = latestOf(forEmployee.filter((r) => r.project == null));
   const entry = projectSpecific || defaultEntry;
 
@@ -72,14 +88,15 @@ export function resolveBulananRate(
   salaryHistory: SalaryHistoryEntry[],
   employeeId: string,
   monthStr: string,
-  project?: string | null
+  project?: string | null,
+  position?: string | null
 ): EffectiveBulananRate {
   const monthStart = `${monthStr}-01`;
   const monthEnd = `${monthStr}-31`; // string compare aman karena format YYYY-MM-DD konsisten
   const overlapsMonth = (s: SalaryHistoryEntry) => s.effectiveFrom <= monthEnd && (!s.effectiveTo || s.effectiveTo >= monthStart);
 
   const forEmployee = salaryHistory.filter((s) => s.manpowerId === employeeId && overlapsMonth(s));
-  const projectSpecific = project ? latestOf(forEmployee.filter((s) => s.project === project)) : undefined;
+  const projectSpecific = pickProjectEntry(forEmployee, project, position);
   const defaultEntry = latestOf(forEmployee.filter((s) => s.project == null));
   const entry = projectSpecific || defaultEntry;
 
@@ -123,4 +140,19 @@ export function getActiveProjectHarianEntry(rateHistory: RateHistoryEntry[], emp
 
 export function getActiveProjectBulananEntry(salaryHistory: SalaryHistoryEntry[], employeeId: string, project: string): SalaryHistoryEntry | undefined {
   return salaryHistory.find((s) => s.manpowerId === employeeId && s.project === project && s.isActive);
+}
+// Posisi-posisi yang AKTIF utk employee+project PADA tanggal tertentu (dari
+// periode gaji/rate project itu), urut alfabet. Dipakai Absensi: kalau ada
+// >1, admin milih posisi mana yang dikerjakan hari itu.
+export function getPositionsOnDate(
+  entries: { manpowerId: string; project?: string | null; position?: string | null; effectiveFrom: string; effectiveTo?: string | null }[],
+  employeeId: string,
+  project: string,
+  date: string
+): string[] {
+  return Array.from(new Set(
+    entries
+      .filter((e) => e.manpowerId === employeeId && e.project === project && e.position && isEffectiveOn(e.effectiveFrom, e.effectiveTo, date))
+      .map((e) => e.position as string)
+  )).sort();
 }

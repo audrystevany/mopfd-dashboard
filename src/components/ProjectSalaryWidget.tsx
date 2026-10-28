@@ -2,17 +2,18 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
-import { Role } from '../types';
+import { Role, RateHistoryEntry, SalaryHistoryEntry } from '../types';
 import { RatePeriodManager } from './RatePeriodManager';
-import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
 
 // ============================================================================
-// Gaji & Rate per Project - pindahan dari Database Karyawan. Input gaji/rate
-// + Riwayat Gaji sekarang diisi di SINI, per project: semua periode yang
+// Gaji & Posisi per Project - pindahan dari Database Karyawan. Input gaji/rate
+// + posisi + riwayatnya diisi di SINI, per project: semua periode yang
 // ditambah/diedit di tab ini otomatis kesimpen dengan `project` = project ini
 // (Riwayat Gaji buat Bulanan / Riwayat Rate buat Harian, tabel yang sama
-// kayak sebelumnya). Absensi & payroll baca rate lewat rateResolver pakai
-// project yang sama, jadi begitu diubah di sini langsung kepake di Absensi.
+// kayak sebelumnya). Satu orang bisa punya >1 posisi di project yang sama,
+// masing-masing gaji sendiri. Absensi & payroll baca rate lewat rateResolver
+// pakai project + posisi yang sama, jadi begitu diubah di sini langsung
+// kepake di Absensi.
 // ============================================================================
 
 const toTodayStr = () => {
@@ -48,19 +49,27 @@ export function ProjectSalaryWidget({ role, project }: { role: Role; project: st
 
   const todayStr = toTodayStr();
 
-  // Rate yang BERLAKU hari ini di project ini (sama persis yang dipakai Absensi),
-  // plus tanda apakah itu rate khusus project ini atau masih ikut Default/master.
-  const currentRate = (employeeId: string, type?: 'Harian' | 'Bulanan') => {
-    const emp = employees.find((e) => e.id === employeeId);
-    if (type === 'Bulanan') {
-      const hasOwn = salaryHistory.some((s) => s.manpowerId === employeeId && s.project === project && s.effectiveFrom <= todayStr && (!s.effectiveTo || s.effectiveTo >= todayStr));
-      return { text: `Rp ${resolveBulananRate(emp, salaryHistory, employeeId, todayStr.slice(0, 7), project).amount.toLocaleString('id-ID')}/bln`, hasOwn };
-    }
-    if (type === 'Harian') {
-      const hasOwn = rateHistory.some((r) => r.manpowerId === employeeId && r.project === project && r.effectiveFrom <= todayStr && (!r.effectiveTo || r.effectiveTo >= todayStr));
-      return { text: `Rp ${resolveHarianRate(emp, rateHistory, employeeId, todayStr, project).dailyRate.toLocaleString('id-ID')}/hari`, hasOwn };
-    }
-    return null;
+  // Periode project ini yang BERLAKU hari ini, satu per posisi (kalau ada 2
+  // periode posisi sama yang tumpang tindih - nggak mungkin, divalidasi - ambil
+  // yang mulai paling baru). Ini yang dipakai Absensi hari ini.
+  const activeByPosition = (employeeId: string, type?: 'Harian' | 'Bulanan') => {
+    const source: (RateHistoryEntry | SalaryHistoryEntry)[] =
+      type === 'Bulanan' ? salaryHistory : type === 'Harian' ? rateHistory : [];
+    const active = source.filter((s) => s.manpowerId === employeeId && s.project === project && s.effectiveFrom <= todayStr && (!s.effectiveTo || s.effectiveTo >= todayStr));
+    const byPos = new Map<string, RateHistoryEntry | SalaryHistoryEntry>();
+    active.forEach((s) => {
+      const key = s.position || '';
+      const prev = byPos.get(key);
+      if (!prev || s.effectiveFrom > prev.effectiveFrom) byPos.set(key, s);
+    });
+    return Array.from(byPos.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([position, s]) => ({
+        position: position || '(tanpa posisi)',
+        text: type === 'Bulanan'
+          ? `Rp ${(s as SalaryHistoryEntry).amount.toLocaleString('id-ID')}/bln`
+          : `Rp ${(s as RateHistoryEntry).dailyRate.toLocaleString('id-ID')}/hari`,
+      }));
   };
 
   const periodCount = (employeeId: string, type?: 'Harian' | 'Bulanan') =>
@@ -73,9 +82,9 @@ export function ProjectSalaryWidget({ role, project }: { role: Role; project: st
   return (
     <div className="space-y-4">
       <div className="border-b border-slate-100 pb-3">
-        <h2 className="text-base font-bold text-slate-900">Gaji & Rate — {project}</h2>
+        <h2 className="text-base font-bold text-slate-900">Gaji & Posisi — {project}</h2>
         <p className="text-xs text-slate-500 mt-1">
-          Input gaji/rate & riwayatnya per karyawan khusus project ini. Perubahan langsung dipakai di Absensi & payroll project ini.
+          Input posisi & gaji per karyawan khusus project ini. Satu orang bisa punya beberapa posisi, masing-masing gaji sendiri. Perubahan langsung dipakai di Absensi & payroll project ini.
         </p>
       </div>
 
@@ -97,7 +106,7 @@ export function ProjectSalaryWidget({ role, project }: { role: Role; project: st
               <th className="px-3 py-2 w-6"></th>
               <th className="px-3 py-2">Nama</th>
               <th className="px-3 py-2">Tipe</th>
-              <th className="px-3 py-2">Rate Berlaku Hari Ini</th>
+              <th className="px-3 py-2">Posisi & Gaji Berlaku Hari Ini</th>
               <th className="px-3 py-2 text-center">Riwayat</th>
               <th className="px-3 py-2 text-center">Penugasan</th>
             </tr>
@@ -108,7 +117,7 @@ export function ProjectSalaryWidget({ role, project }: { role: Role; project: st
             ) : (
               members.map((m) => {
                 const type = m.emp?.employeeType;
-                const rate = currentRate(m.manpowerId, type);
+                const active = activeByPosition(m.manpowerId, type);
                 const isOpen = expandedId === m.manpowerId;
                 return (
                   <React.Fragment key={m.manpowerId}>
@@ -117,17 +126,21 @@ export function ProjectSalaryWidget({ role, project }: { role: Role; project: st
                       <td className="px-3 py-2 text-xs font-bold text-slate-800">{m.name}</td>
                       <td className="px-3 py-2 text-xs text-slate-600">{type || <span className="text-slate-300">-</span>}</td>
                       <td className="px-3 py-2 text-xs">
-                        {rate ? (
-                          <span className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-mono font-bold text-slate-700">{rate.text}</span>
-                            {!rate.hasOwn && (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-700 border border-amber-100" title="Belum ada periode khusus project ini untuk hari ini - masih pakai rate Default/master karyawan.">
-                                Belum diatur
-                              </span>
-                            )}
+                        {!type ? (
+                          <span className="text-slate-300">-</span>
+                        ) : active.length === 0 ? (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-700 border border-amber-100" title="Belum ada posisi & gaji project ini yang berlaku hari ini - absensi masih pakai rate Default/master karyawan.">
+                            Belum diatur
                           </span>
                         ) : (
-                          <span className="text-slate-300">-</span>
+                          <div className="flex flex-col gap-0.5">
+                            {active.map((a) => (
+                              <span key={a.position} className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-indigo-100 text-indigo-700">{a.position}</span>
+                                <span className="font-mono font-bold text-slate-700">{a.text}</span>
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </td>
                       <td className="px-3 py-2 text-center text-xs text-slate-600">{periodCount(m.manpowerId, type)} periode</td>

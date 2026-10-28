@@ -70,8 +70,8 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   // Riwayat Rate dgn project itu) -> rate default employee di tanggal itu ->
   // fallback ke master Employee. Behavior lama (sebelum fitur rate-per-project)
   // persis tercakup di jalur "rate default" ini.
-  const getRateForDate = (employeeId: string, date: string, project?: string | null) =>
-    resolveHarianRate(getEmployee(employeeId), rateHistory, employeeId, date, project);
+  const getRateForDate = (employeeId: string, date: string, project?: string | null, position?: string | null) =>
+    resolveHarianRate(getEmployee(employeeId), rateHistory, employeeId, date, project, position);
 
   const [weekStart, setWeekStart] = useState<Date>(getMonday(new Date()));
   const weekDates = useMemo(() => Array.from({ length: 7 }, (_, i) => toDateStr(addDays(weekStart, i))), [weekStart]);
@@ -127,7 +127,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
     const day = attendanceHistory.find((h) => h.date === date);
     const record = day?.records.find((r) => r.id === employeeId && r.project === project);
     if (!record) return null;
-    const rate = getRateForDate(employeeId, date, project);
+    const rate = getRateForDate(employeeId, date, project, record.role);
     const hadir = record.status === 'Hadir';
     const standby = record.status === 'Standby';
     const shift = record.shift || null;
@@ -201,11 +201,11 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   // dia tercatat hadir hari itu (bukan cuma rate default employee).
   const getAbsensi = (employeeId: string, date: string): {
     hadir: boolean; standby: boolean; shift: 'Pagi' | 'Siang' | 'Pagi & Siang' | null;
-    overtimeHours: number; allowanceGiven: boolean; project: string | null;
+    overtimeHours: number; allowanceGiven: boolean; project: string | null; role: string | null;
   } => {
     const day = attendanceHistory.find((h) => h.date === date);
     const record = day?.records.find((r) => r.id === employeeId);
-    if (!record) return { hadir: false, standby: false, shift: null, overtimeHours: 0, allowanceGiven: false, project: null };
+    if (!record) return { hadir: false, standby: false, shift: null, overtimeHours: 0, allowanceGiven: false, project: null, role: null };
     return {
       hadir: record.status === 'Hadir',
       standby: record.status === 'Standby',
@@ -213,6 +213,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
       overtimeHours: record.overtimeHours || 0,
       allowanceGiven: !!record.allowanceGiven,
       project: record.project || null,
+      role: record.role || null,
     };
   };
 
@@ -229,7 +230,7 @@ export function GajiHarianWidget({ role }: { role: Role }) {
   // baru dari perubahan rate ini, tapi belum diperbaiki di sini.
   const computeDayPay = (employeeId: string, date: string) => {
     const a = getAbsensi(employeeId, date);
-    const rate = getRateForDate(employeeId, date, a.project);
+    const rate = getRateForDate(employeeId, date, a.project, a.role);
 
     let dailyPay = 0;
     if (a.hadir) {

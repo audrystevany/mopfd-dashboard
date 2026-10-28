@@ -92,10 +92,29 @@ model AttendanceRecord {
   dailyRate     Float?
   standbyRate   Float?
   overtimeRate  Float?
+  // Nama user (akun login) yang terakhir mengubah absensi ini - diisi server
+  // dari token login, bukan dari body request.
+  updatedBy     String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   @@unique([date, employeeId, project])
+}
+
+// Riwayat perubahan absensi: satu baris per perubahan (siapa, kapan, apa
+// yang berubah). Dicatat otomatis oleh server tiap kali absensi disimpan.
+model AttendanceLog {
+  id         String   @id @default(uuid())
+  date       String   // "YYYY-MM-DD" - tanggal absensinya
+  employeeId String
+  name       String
+  project    String
+  // Ringkasan perubahan, mis. "Status: Tidak Hadir → Hadir; Shift: - → Pagi"
+  changes    String
+  changedBy  String   // nama/email user yang mengubah
+  createdAt  DateTime @default(now())
+
+  @@index([date, project])
 }
 
 model WarningLetter {
@@ -211,6 +230,10 @@ model SalaryHistoryEntry {
   // employee+project ini, terpisah dari histori default & dari project lain.
   // Lihat src/lib/rateResolver.ts utk urutan resolusinya.
   project       String?
+  // Posisi/jabatan karyawan di project ini selama periode ini (mis. "Welder").
+  // Satu orang bisa punya >1 posisi di project yang sama, masing-masing
+  // dengan gaji sendiri. NULL = tidak terikat posisi tertentu (baris lama).
+  position      String?
   effectiveFrom String   // "YYYY-MM-DD"
   effectiveTo   String?  // null = masih aktif
   isActive      Boolean  @default(true)
@@ -268,6 +291,10 @@ model RateHistoryEntry {
   // Terisi = rate ini HANYA berlaku utk employee+project ini. Lihat
   // src/lib/rateResolver.ts utk urutan resolusinya.
   project       String?
+  // Posisi/jabatan karyawan di project ini selama periode ini (mis. "Welder").
+  // Satu orang bisa punya >1 posisi di project yang sama, masing-masing
+  // dengan gaji sendiri. NULL = tidak terikat posisi tertentu (baris lama).
+  position      String?
   effectiveFrom String   // "YYYY-MM-DD"
   effectiveTo   String?  // null = masih aktif
   isActive      Boolean  @default(true)

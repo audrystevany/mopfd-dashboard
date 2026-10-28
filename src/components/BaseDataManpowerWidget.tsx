@@ -10,13 +10,19 @@ import { Role, Manpower, Employee, SalaryHistoryEntry, ProjectPlacementEntry, Ro
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
+import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
+
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: { role: Role; detailed?: boolean; onNavigate?: () => void }) {
   // employees = master data (Database Karyawan) -> single source of truth
   // manpowerList = data payroll/finansial yang berelasi 1:1 ke employees via id
   // salaryHistory = riwayat gaji per-manpower dengan effective date (terpisah dari
   // manpowerList supaya histori tidak pernah tertimpa/terhapus saat gaji berubah)
-  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory, availableRoles, availableProjects, setEmployeeDetailTarget } = useAppContext();
+  const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, rateHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory, availableRoles, availableProjects, setEmployeeDetailTarget } = useAppContext();
 
   // CATATAN: pemuatan data manpower DIHAPUS dari sini.
   //
@@ -752,7 +758,22 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
 
   // Calculate Metrics
   const totalHeadcount = filteredList.length;
-  const totalBaseSalary = filteredList.reduce((acc, curr) => acc + (curr.basicSalary || 0), 0);
+  // Rate yang BERLAKU hari ini di project baris itu (Gaji & Posisi project ->
+  // Default -> master), sama persis yang dipakai Absensi. Dulu tabel ini baca
+  // rate master m.basicSalary/m.dailyRate dll, jadi perubahan di Gaji &
+  // Posisi project nggak keliatan di sini.
+  const effectiveRate = (m: Manpower) => {
+    const emp = employees.find((e) => e.id === m.id);
+    const today = todayLocal();
+    if ((emp?.employeeType || m.employeeType) === 'Bulanan') {
+      const r = resolveBulananRate(emp, salaryHistory, m.id, today.slice(0, 7), m.project);
+      return { basicSalary: r.amount, dailyRate: 0, overtimeRate: r.overtimeRate, allowance: r.allowance, standbyRate: r.standbyRate };
+    }
+    const r = resolveHarianRate(emp, rateHistory, m.id, today, m.project);
+    return { basicSalary: 0, dailyRate: r.dailyRate, overtimeRate: r.overtimeRate, allowance: r.allowance, standbyRate: r.standbyRate };
+  };
+
+  const totalBaseSalary = filteredList.reduce((acc, curr) => acc + effectiveRate(curr).basicSalary, 0);
   const avgOvertimeRate = filteredList.length > 0
     ? Math.round(filteredList.reduce((acc, curr) => acc + (curr.overtimeRate || 0), 0) / filteredList.length)
     : 0;
@@ -1088,8 +1109,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                     </td>
                     <td className="py-3 px-4 text-right">
                       {(() => {
-                        const active = getActiveSalaryEntry(m.id);
-                        const amount = active ? active.amount : (m.basicSalary || 0);
+                        const amount = effectiveRate(m).basicSalary;
                         return (
                           <div className="flex flex-col items-end gap-1">
                             <span className="font-bold text-slate-800 font-mono">{formatIDR(amount)}</span>
@@ -1104,16 +1124,16 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
                       })()}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-purple-700">
-                      <span>{m.dailyRate ? formatIDR(m.dailyRate) : '-'}</span>
+                      <span>{effectiveRate(m).dailyRate ? formatIDR(effectiveRate(m).dailyRate) : '-'}</span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-blue-600">
-                      <span>{formatIDR(m.overtimeRate || 0)}</span>
+                      <span>{formatIDR(effectiveRate(m).overtimeRate)}</span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-purple-600">
-                      <span>{formatIDR(m.allowance || 0)}</span>
+                      <span>{formatIDR(effectiveRate(m).allowance)}</span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-amber-600">
-                      <span>{formatIDR(m.standbyRate || 0)}</span>
+                      <span>{formatIDR(effectiveRate(m).standbyRate)}</span>
                     </td>
                     <td className="py-3 px-4 text-center">
                       {isEditing ? (

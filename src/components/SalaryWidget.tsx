@@ -47,13 +47,13 @@ export function SalaryWidget({ role }: { role: Role }) {
   // rateResolver bersama (lihat src/lib/rateResolver.ts) supaya konsisten
   // dgn Gaji Harian & Kasbon. Rate khusus project (kalau ada) menang, kalau
   // tidak fallback ke rate default employee di tanggal itu, lalu ke master.
-  const getRateForDate = (employeeId: string, date: string, project?: string | null) =>
-    resolveHarianRate(getEmployee(employeeId), rateHistory, employeeId, date, project);
+  const getRateForDate = (employeeId: string, date: string, project?: string | null, position?: string | null) =>
+    resolveHarianRate(getEmployee(employeeId), rateHistory, employeeId, date, project, position);
 
   // Gaji Bulanan yang berlaku PADA bulan & project tertentu - sama, lewat
   // resolver bersama supaya rate khusus project (kalau ada) ikut kepakai.
-  const getBulananRateForMonth = (employeeId: string, monthStr: string, project?: string | null) =>
-    resolveBulananRate(getEmployee(employeeId), salaryHistory, employeeId, monthStr, project);
+  const getBulananRateForMonth = (employeeId: string, monthStr: string, project?: string | null, position?: string | null) =>
+    resolveBulananRate(getEmployee(employeeId), salaryHistory, employeeId, monthStr, project, position);
 
   // ------------------------------------------------------------------
   // REKAP PER BULAN (dipilih dari dropdown) - Gaji Pokok Bulanan + Harian
@@ -86,7 +86,7 @@ export function SalaryWidget({ role }: { role: Role }) {
           const emp = getEmployee(rec.id);
           if (!emp) return;
           if (emp.employeeType === 'Harian') {
-            const rate = getRateForDate(rec.id, day.date, rec.project);
+            const rate = getRateForDate(rec.id, day.date, rec.project, rec.role);
             if (rec.status === 'Hadir') {
               const pct = rec.shift === 'Pagi & Siang' ? 1 : (rec.shift === 'Pagi' || rec.shift === 'Siang') ? 0.5 : 0;
               gajiPokokHarian += (rate.dailyRate || 0) * pct;
@@ -102,7 +102,7 @@ export function SalaryWidget({ role }: { role: Role }) {
           } else {
             // Bulanan: overtime pakai rate flat (jam x rate), bukan per 0.5 jam.
             // Rate diambil dari Riwayat Gaji bulan itu (bukan master live).
-            const salRate = getBulananRateForMonth(rec.id, selectedMonth, rec.project);
+            const salRate = getBulananRateForMonth(rec.id, selectedMonth, rec.project, rec.role);
             if ((rec.overtimeHours || 0) > 0) {
               realisasiOvertime += rec.overtimeHours * salRate.overtimeRate;
             }

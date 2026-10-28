@@ -30,7 +30,7 @@ export default function DatabaseKaryawanWidget({
   const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
 
   // State form - CUMA data pribadi & kontak + Tipe Karyawan. Input gaji/rate &
-  // Riwayat Gaji udah DIPINDAH ke Modul Proyek -> tab "Gaji & Rate" (per
+  // Riwayat Gaji udah DIPINDAH ke Modul Proyek -> tab "Gaji & Posisi" (per
   // project), jadi di sini nggak ada lagi field nominal gaji.
   // Yang WAJIB cuma NIK, Nama, No. HP, & Tanggal Lahir - sisanya opsional.
   const [form, setForm] = useState({
@@ -148,7 +148,7 @@ export default function DatabaseKaryawanWidget({
 
     // Cukup simpan data pribadi + Tipe Karyawan di sini. Jabatan/Proyek diisi
     // di Basis Data Payroll, gaji/rate diisi per project di Modul Proyek ->
-    // tab "Gaji & Rate" - tetap terhubung ke orang yang sama lewat ID yang sama.
+    // tab "Gaji & Posisi" - tetap terhubung ke orang yang sama lewat ID yang sama.
     // Update tampilan LANGSUNG (biar responsif, nggak nunggu network), lalu
     // kirim ke backend supaya beneran kesimpen ke database.
     setEmployees((prev) => [newEmployee, ...prev]);
@@ -601,7 +601,7 @@ export default function DatabaseKaryawanWidget({
               </div>
 
               {/* Tipe Karyawan aja - nominal gaji/rate & Riwayat Gaji udah
-                  dipindah ke Modul Proyek -> tab "Gaji & Rate" (per project). */}
+                  dipindah ke Modul Proyek -> tab "Gaji & Posisi" (per project). */}
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tipe Karyawan</label>
                 <select
@@ -613,7 +613,7 @@ export default function DatabaseKaryawanWidget({
                   <option value="Harian">Harian</option>
                   <option value="Bulanan">Bulanan</option>
                 </select>
-                <p className="text-[9px] text-slate-400 mt-1.5">Gaji/rate &amp; riwayatnya diisi per project di Modul Proyek &rarr; tab "Gaji &amp; Rate".</p>
+                <p className="text-[9px] text-slate-400 mt-1.5">Gaji/rate &amp; riwayatnya diisi per project di Modul Proyek &rarr; tab "Gaji &amp; Posisi".</p>
               </div>
             </div>
 

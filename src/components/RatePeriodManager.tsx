@@ -21,10 +21,14 @@ import { RateHistoryEntry, SalaryHistoryEntry, Role } from '../types';
 // bisa buat rate yang sudah lewat maupun yang akan datang.
 //
 // Prop `project` (opsional) = mode PER PROJECT (dipakai di Modul Proyek -> tab
-// Gaji & Rate): list cuma nampilin periode project itu, dropdown Project
+// Gaji & Posisi): list cuma nampilin periode project itu, dropdown Project
 // disembunyiin, dan tiap tambah/edit otomatis kesimpen ke project itu. Absensi
 // & payroll baca rate lewat rateResolver pakai project yang sama, jadi
 // langsung nyambung.
+//
+// Periode project juga punya POSISI (jabatan). Satu orang boleh punya >1
+// posisi di project yang sama, masing-masing dengan gaji sendiri - tanggalnya
+// cuma nggak boleh tabrakan sesama project + posisi yang SAMA.
 // ============================================================================
 
 // PENTING: tanggal LOKAL, bukan toISOString() (UTC) - biar nggak jadi
@@ -36,6 +40,7 @@ const toTodayStr = () => {
 
 interface PeriodeFormState {
   project: string; // "" = Default
+  position: string; // "" = tanpa posisi (cuma boleh utk periode Default)
   effectiveFrom: string;
   effectiveTo: string;
   dailyRate: string;
@@ -46,7 +51,7 @@ interface PeriodeFormState {
 }
 
 const emptyForm = (project = ''): PeriodeFormState => ({
-  project, effectiveFrom: '', effectiveTo: '',
+  project, position: '', effectiveFrom: '', effectiveTo: '',
   dailyRate: '', standbyRate: '', overtimeRate: '', allowance: '', basicSalary: '',
 });
 
@@ -54,6 +59,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
   const {
     employees, setEmployees, manpowerList, setManpowerList,
     projectHistory, rateHistory, setRateHistory, salaryHistory, setSalaryHistory,
+    availableRoles,
   } = useAppContext();
 
   const emp = employees.find((e) => e.id === employeeId);
@@ -84,6 +90,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     setEditingId(p.id);
     setEditForm({
       project: fixedProject || p.project || '',
+      position: p.position || '',
       effectiveFrom: p.effectiveFrom,
       effectiveTo: p.effectiveTo || '',
       dailyRate: !isBulanan ? String((p as RateHistoryEntry).dailyRate) : '',
@@ -97,13 +104,16 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
   const validate = (f: PeriodeFormState, excludeId?: string) => {
     if (!f.effectiveFrom || !f.effectiveTo) return 'Isi tanggal Dari dan Sampai.';
     if (f.effectiveTo < f.effectiveFrom) return 'Tanggal Sampai nggak boleh sebelum Dari.';
+    if (f.project && !f.position.trim()) return 'Isi Posisi dulu.';
     if (isBulanan && !f.basicSalary) return 'Isi nominal Gaji Pokok.';
-    // Overlap dicek HANYA sesama periode di project yang SAMA (termasuk
-    // Default) - periode Project A boleh tumpang tindih tanggal sama periode
-    // Project B, itu independen.
-    const sameProject = list.filter((p) => (p.project || '') === f.project && p.id !== excludeId);
-    const overlap = sameProject.find((p) => f.effectiveFrom <= (p.effectiveTo || '9999-12-31') && f.effectiveTo >= p.effectiveFrom);
-    if (overlap) return `Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'} di ${f.project || 'Default'}.`;
+    // Overlap dicek HANYA sesama periode di project + posisi yang SAMA
+    // (termasuk Default) - Project A boleh tumpang tindih tanggal sama
+    // Project B, dan posisi Welder boleh tumpang tindih sama posisi Helper
+    // di project yang sama, itu independen.
+    const position = f.project ? f.position.trim() : '';
+    const sameSlot = list.filter((p) => (p.project || '') === f.project && (p.position || '') === position && p.id !== excludeId);
+    const overlap = sameSlot.find((p) => f.effectiveFrom <= (p.effectiveTo || '9999-12-31') && f.effectiveTo >= p.effectiveFrom);
+    if (overlap) return `Tabrakan sama periode ${overlap.effectiveFrom} - ${overlap.effectiveTo || 'sekarang'} di ${f.project || 'Default'}${position ? ` (${position})` : ''}.`;
     return null;
   };
 
@@ -131,21 +141,22 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     if (err) { alert(err); return; }
     const isActive = addForm.effectiveTo >= toTodayStr();
     const project = addForm.project || undefined;
+    const position = project ? addForm.position.trim() : null;
     const changedAt = new Date().toISOString();
 
     if (isBulanan) {
       const newId = `SAL-${employeeId}-${Date.now()}`;
       const fields = { amount: parseInt(addForm.basicSalary) || 0, standbyRate: parseInt(addForm.standbyRate) || 0, overtimeRate: parseInt(addForm.overtimeRate) || 0, allowance: parseInt(addForm.allowance) || 0 };
-      const entry: SalaryHistoryEntry = { id: newId, manpowerId: employeeId, ...fields, project, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, reason: project ? `Rate khusus proyek ${project}` : undefined, changedBy: role, changedAt };
+      const entry: SalaryHistoryEntry = { id: newId, manpowerId: employeeId, ...fields, project, position, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, reason: project ? `Rate khusus proyek ${project}` : undefined, changedBy: role, changedAt };
       setSalaryHistory((prev) => [entry, ...prev]);
-      api.post('/api/salary-history', { entryId: newId, employeeId, ...fields, project, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, reason: entry.reason, changedBy: role, changedAt })
+      api.post('/api/salary-history', { entryId: newId, employeeId, ...fields, project, position, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, reason: entry.reason, changedBy: role, changedAt })
         .catch((err2) => { console.error('Gagal simpan periode gaji:', err2); setSalaryHistory((prev) => prev.filter((s) => s.id !== newId)); alert(`GAGAL menyimpan ke database: ${err2.message}`); });
     } else {
       const newId = `RATE-${employeeId}-${Date.now()}`;
       const fields = { dailyRate: parseInt(addForm.dailyRate) || 0, standbyRate: parseInt(addForm.standbyRate) || 0, overtimeRate: parseInt(addForm.overtimeRate) || 0, allowance: parseInt(addForm.allowance) || 0 };
-      const entry: RateHistoryEntry = { id: newId, manpowerId: employeeId, ...fields, project, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, changedBy: role, changedAt };
+      const entry: RateHistoryEntry = { id: newId, manpowerId: employeeId, ...fields, project, position, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, changedBy: role, changedAt };
       setRateHistory((prev) => [entry, ...prev]);
-      api.post('/api/rate-history', { entryId: newId, employeeId, ...fields, project, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, changedBy: role, changedAt })
+      api.post('/api/rate-history', { entryId: newId, employeeId, ...fields, project, position, effectiveFrom: addForm.effectiveFrom, effectiveTo: addForm.effectiveTo, isActive, changedBy: role, changedAt })
         .catch((err2) => { console.error('Gagal simpan periode rate:', err2); setRateHistory((prev) => prev.filter((r) => r.id !== newId)); alert(`GAGAL menyimpan ke database: ${err2.message}`); });
     }
     syncMasterIfDefaultActive(addForm, isActive);
@@ -158,11 +169,12 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     if (err) { alert(err); return; }
     const isActive = editForm.effectiveTo >= toTodayStr();
     const project = editForm.project || undefined;
+    const position = project ? editForm.position.trim() : null;
 
     if (isBulanan) {
       const original = salaryHistory.find((s) => s.id === entryId);
       const fields = { amount: parseInt(editForm.basicSalary) || 0, standbyRate: parseInt(editForm.standbyRate) || 0, overtimeRate: parseInt(editForm.overtimeRate) || 0, allowance: parseInt(editForm.allowance) || 0 };
-      const patch = { ...fields, project, effectiveFrom: editForm.effectiveFrom, effectiveTo: editForm.effectiveTo, isActive };
+      const patch = { ...fields, project, position, effectiveFrom: editForm.effectiveFrom, effectiveTo: editForm.effectiveTo, isActive };
       setSalaryHistory((prev) => prev.map((s) => (s.id === entryId ? { ...s, ...patch } : s)));
       api.put(`/api/salary-history/${entryId}`, patch).catch((err2) => {
         console.error('Gagal update periode gaji:', err2);
@@ -172,7 +184,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     } else {
       const original = rateHistory.find((r) => r.id === entryId);
       const fields = { dailyRate: parseInt(editForm.dailyRate) || 0, standbyRate: parseInt(editForm.standbyRate) || 0, overtimeRate: parseInt(editForm.overtimeRate) || 0, allowance: parseInt(editForm.allowance) || 0 };
-      const patch = { ...fields, project, effectiveFrom: editForm.effectiveFrom, effectiveTo: editForm.effectiveTo, isActive };
+      const patch = { ...fields, project, position, effectiveFrom: editForm.effectiveFrom, effectiveTo: editForm.effectiveTo, isActive };
       setRateHistory((prev) => prev.map((r) => (r.id === entryId ? { ...r, ...patch } : r)));
       api.put(`/api/rate-history/${entryId}`, patch).catch((err2) => {
         console.error('Gagal update periode rate:', err2);
@@ -185,7 +197,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
   };
 
   const handleDelete = (p: RateHistoryEntry | SalaryHistoryEntry) => {
-    if (!window.confirm(`Hapus periode ${p.effectiveFrom} - ${p.effectiveTo || 'sekarang'} (${p.project || 'Default'})? Ini beneran hapus baris histori-nya, bukan cuma nonaktifin.`)) return;
+    if (!window.confirm(`Hapus periode ${p.effectiveFrom} - ${p.effectiveTo || 'sekarang'} (${p.project || 'Default'}${p.position ? ` - ${p.position}` : ''})? Ini beneran hapus baris histori-nya, bukan cuma nonaktifin.`)) return;
     if (isBulanan) {
       setSalaryHistory((prev) => prev.filter((s) => s.id !== p.id));
       api.delete(`/api/salary-history/${p.id}`).catch((err) => { console.error('Gagal hapus periode gaji:', err); setSalaryHistory((prev) => [p as SalaryHistoryEntry, ...prev]); alert(`GAGAL menghapus dari database: ${err.message}`); });
@@ -202,6 +214,25 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     </div>
   );
 
+  // Posisi cuma relevan utk periode project (bukan Default). Pakai datalist:
+  // bisa pilih dari daftar Role referensi, atau ketik posisi baru.
+  const positionInput = (f: PeriodeFormState, setF: React.Dispatch<React.SetStateAction<PeriodeFormState>>) =>
+    f.project ? (
+      <div>
+        <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Posisi <span className="text-rose-500">*</span></label>
+        <input
+          list={`posisi-${employeeId}`}
+          value={f.position}
+          onChange={(e) => setF((x) => ({ ...x, position: e.target.value }))}
+          placeholder="Pilih / ketik posisi"
+          className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
+        />
+        <datalist id={`posisi-${employeeId}`}>
+          {availableRoles.map((r) => <option key={r} value={r} />)}
+        </datalist>
+      </div>
+    ) : null;
+
   const rateFieldsForm = () => (
     <div className="grid grid-cols-2 gap-2">
       {isBulanan ? fieldInput('Gaji Pokok', 'basicSalary', true) : fieldInput('Gaji Harian', 'dailyRate')}
@@ -214,7 +245,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Periode Rate ({emp.employeeType})</span>
+        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{fixedProject ? 'Riwayat Gaji & Posisi' : 'Periode Rate'} ({emp.employeeType})</span>
         {!showAdd && !editingId && (
           <button onClick={() => { setAddForm(emptyForm(fixedProject)); setShowAdd(true); }} className="flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800">
             <Plus className="w-3 h-3" /> Tambah Periode
@@ -241,6 +272,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
               <input type="date" value={addForm.effectiveTo} onChange={(e) => setAddForm((f) => ({ ...f, effectiveTo: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold" />
             </div>
           </div>
+          {positionInput(addForm, setAddForm)}
           {rateFieldsForm()}
           <div className="flex gap-1.5">
             <button onClick={handleAdd} className="flex-1 px-2 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold">Simpan Periode</button>
@@ -250,7 +282,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
       )}
 
       {list.length === 0 ? (
-        <p className="text-[11px] text-slate-400">Belum ada periode rate tercatat.</p>
+        <p className="text-[11px] text-slate-400">{fixedProject ? 'Belum ada gaji & posisi tercatat di project ini.' : 'Belum ada periode rate tercatat.'}</p>
       ) : (
         <div className="space-y-1.5">
           {list.map((p) => {
@@ -275,6 +307,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
                       <input type="date" value={editForm.effectiveTo} onChange={(e) => setEditForm((f) => ({ ...f, effectiveTo: e.target.value }))} className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold" />
                     </div>
                   </div>
+                  {positionInput(editForm, setEditForm)}
                   {rateFieldsForm()}
                   <div className="flex gap-1.5">
                     <button onClick={() => handleSaveEdit(p.id)} className="flex items-center gap-1 px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold"><Check className="w-3 h-3" /> Simpan</button>
@@ -290,9 +323,14 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
                     <span className="text-xs font-bold text-slate-800">
                       {isBulanan ? `Rp ${(p as SalaryHistoryEntry).amount.toLocaleString('id-ID')}/bln` : `Rp ${(p as RateHistoryEntry).dailyRate.toLocaleString('id-ID')}/hari`}
                     </span>
-                    <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-bold", p.project ? "bg-blue-100 text-blue-700" : "bg-slate-200 text-slate-500")}>
-                      {p.project || 'Default'}
-                    </span>
+                    {!fixedProject && (
+                      <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-bold", p.project ? "bg-blue-100 text-blue-700" : "bg-slate-200 text-slate-500")}>
+                        {p.project || 'Default'}
+                      </span>
+                    )}
+                    {p.position && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-indigo-100 text-indigo-700">{p.position}</span>
+                    )}
                     <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-bold uppercase", p.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600")}>
                       {p.isActive ? 'Aktif' : 'Selesai'}
                     </span>

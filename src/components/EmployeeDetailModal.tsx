@@ -5,7 +5,6 @@ import { cn } from '../lib/utils';
 import { Employee, WarningLetter, Role, RateHistoryEntry, SalaryHistoryEntry } from '../types';
 import { FIT_TO_WORK_ITEM_LABELS } from './FittoWorkWidget';
 import { RatePeriodManager } from './RatePeriodManager';
-import { getActiveProjectHarianEntry, getActiveProjectBulananEntry } from '../lib/rateResolver';
 
 // Rate project-specific YANG SEDANG AKTIF (kalau ada) buat satu karyawan+
 // project, format ringkas buat ditampilkan di samping nama proyek. Kalau
@@ -18,16 +17,24 @@ const formatPlacementRate = (
   rateHistory: RateHistoryEntry[],
   salaryHistory: SalaryHistoryEntry[]
 ) => {
+  // Satu orang bisa punya >1 posisi aktif di project yang sama - tampilkan
+  // semuanya, mis. "Welder Rp 200.000/hari · Helper Rp 150.000/hari".
   if (employee.employeeType === 'Bulanan') {
-    const own = getActiveProjectBulananEntry(salaryHistory, employeeId, project);
+    const own = salaryHistory.filter((s) => s.manpowerId === employeeId && s.project === project && s.isActive);
+    if (own.length > 0) {
+      return { label: own.map((s) => `${s.position ? `${s.position} ` : ''}Rp ${s.amount.toLocaleString('id-ID')}/bln`).join(' · '), hasOwnRate: true };
+    }
     const fallback = salaryHistory.find((s) => s.manpowerId === employeeId && s.project == null && s.isActive);
-    const amount = own?.amount ?? fallback?.amount ?? employee.basicSalary ?? 0;
-    return { label: `Rp ${amount.toLocaleString('id-ID')}/bln`, hasOwnRate: !!own };
+    const amount = fallback?.amount ?? employee.basicSalary ?? 0;
+    return { label: `Rp ${amount.toLocaleString('id-ID')}/bln`, hasOwnRate: false };
   }
-  const own = getActiveProjectHarianEntry(rateHistory, employeeId, project);
+  const own = rateHistory.filter((r) => r.manpowerId === employeeId && r.project === project && r.isActive);
+  if (own.length > 0) {
+    return { label: own.map((r) => `${r.position ? `${r.position} ` : ''}Rp ${r.dailyRate.toLocaleString('id-ID')}/hari`).join(' · '), hasOwnRate: true };
+  }
   const fallback = rateHistory.find((r) => r.manpowerId === employeeId && r.project == null && r.isActive);
-  const dailyRate = own?.dailyRate ?? fallback?.dailyRate ?? employee.dailyRate ?? 0;
-  return { label: `Rp ${dailyRate.toLocaleString('id-ID')}/hari`, hasOwnRate: !!own };
+  const dailyRate = fallback?.dailyRate ?? employee.dailyRate ?? 0;
+  return { label: `Rp ${dailyRate.toLocaleString('id-ID')}/hari`, hasOwnRate: false };
 };
 
 // ============================================================================
@@ -209,7 +216,8 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
               lihat "Periode Rate" di bawah. */}
           {detailEmployee.employeeType === 'Harian' && (
             <div>
-              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Master Rate Payroll (Harian)</h3>
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Rate Default (Harian)</h3>
+              <p className="text-[10px] text-slate-400 mb-2">Cadangan kalau project belum punya Gaji & Posisi sendiri. Gaji per project lihat di "Penempatan Proyek" di bawah.</p>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs bg-blue-50 border border-blue-100 rounded-lg p-3 mb-3">
                 <div><span className="text-blue-600/70">Gaji Harian (Full Day)</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.dailyRate || 0).toLocaleString('id-ID')}</span></div>
                 <div><span className="text-blue-600/70">Rate Standby</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.standbyRate || 0).toLocaleString('id-ID')}</span></div>
@@ -225,9 +233,10 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
               "Periode Rate" di bawah. */}
           {detailEmployee.employeeType === 'Bulanan' && (
             <div>
-              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Gaji Pokok Bulanan</h3>
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Gaji Default (Bulanan)</h3>
+              <p className="text-[10px] text-slate-400 mb-2">Cadangan kalau project belum punya Gaji & Posisi sendiri. Gaji per project lihat di "Penempatan Proyek" di bawah.</p>
               <div className="bg-blue-50 border border-blue-100 rounded-lg p-3 mb-3">
-                <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">Gaji Aktif Saat Ini</span>
+                <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">Gaji Default Saat Ini</span>
                 <span className="text-sm font-bold text-blue-800">Rp {(detailEmployee.basicSalary || 0).toLocaleString('id-ID')} / bulan</span>
               </div>
 
