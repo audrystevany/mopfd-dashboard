@@ -428,9 +428,12 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
 
   // Shift cuma relevan buat status Hadir (nentuin 50%/100% gaji harian).
   // Overtime tetap relevan buat Hadir & Standby, direset kalau Cuti/Tidak Hadir.
-  const statusPatch = (person: Manpower, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir'): Partial<Manpower> =>
+  // `defaultShift` = shift yang dipakai kalau orangnya belum punya shift:
+  // ubah satu-satu default 'Pagi', checklist massal default 'Pagi & Siang'
+  // (hadir penuh). Yang udah Hadir dengan shift tertentu nggak ditimpa.
+  const statusPatch = (person: Manpower, nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir', defaultShift: 'Pagi' | 'Pagi & Siang' = 'Pagi'): Partial<Manpower> =>
     nextStatus === 'Hadir'
-      ? { status: nextStatus, shift: person.shift || 'Pagi' as const }
+      ? { status: nextStatus, shift: (person.status === 'Hadir' && person.shift) || defaultShift }
       : nextStatus === 'Standby'
         ? { status: nextStatus, shift: undefined }
         : { status: nextStatus, shift: undefined, overtimeHours: 0 };
@@ -463,7 +466,7 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     const date = selectedDate;
     const targets = currentRecords.filter(m => selectedIds.has(m.id));
     if (targets.length === 0) return;
-    const updates = targets.map(m => ({ ...m, ...statusPatch(m, nextStatus) }));
+    const updates = targets.map(m => ({ ...m, ...statusPatch(m, nextStatus, 'Pagi & Siang') }));
     applyLocal(date, updates);
     api.post('/api/attendance/bulk', { records: updates.map(u => attendancePayload(date, u)) })
       .then((saved: any[]) => {
