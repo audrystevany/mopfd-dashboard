@@ -34,6 +34,34 @@ const COMPANY_OPTIONS = [
 
 const UNIT_OPTIONS = ['MD', 'MM', 'Lot', 'Org', 'Bln'];
 
+// Template surat = perusahaan KITA sebagai pengirim penawaran: nentuin logo &
+// nama di kop surat, plus nama perusahaan di bawah tanda tangan. Disimpan ke
+// database lewat kolom signCompany (pakai `name`), jadi surat lama yang
+// dibuka lagi otomatis kebuka dengan template yang sama.
+const TEMPLATE_OPTIONS = [
+  {
+    id: 'kdl',
+    name: 'PT. Karya Daya Lentera',
+    headerName: 'PT Karya Daya Lentera',
+    // Versi transparan dari stampel.jpeg (latar abu-abunya dihapus).
+    logo: '/logo-kdl.png',
+    logoClass: 'w-44',
+    address: 'Sovereign Plaza, Lt 12, Jl. TB Simatupang No 36, Cilandak, Jakarta Selatan',
+  },
+  {
+    id: 'ike',
+    name: 'PT. Insan Karya Energi',
+    headerName: 'PT Insan Karya Energi',
+    logo: '/logo.png',
+    logoClass: 'w-24',
+    address: 'Jl. Mampang Prapatan Raya, No. 17 Blok G-H Lt.1\nKel. Mampang Prapatan, Kec. Mampang Prapatan, Jakarta Selatan, 12790',
+  },
+];
+type TemplateId = typeof TEMPLATE_OPTIONS[number]['id'];
+// Surat lama (sebelum ada pilihan template) semuanya Karya Daya Lentera.
+const templateFromSignCompany = (signCompany: string): TemplateId =>
+  TEMPLATE_OPTIONS.find((t) => t.name === signCompany)?.id ?? 'kdl';
+
 interface QuotationItem {
   id: string;
   description: string;
@@ -164,9 +192,10 @@ export function QuotationWidget({ role }: { role: Role }) {
 
   // --- Tanda tangan (bawah) ---
   const [signName, setSignName] = useState('');
-  // Perusahaan penanda tangan SELALU PT Karya Daya Lentera - ini perusahaan
-  // kita sendiri sebagai pengirim penawaran, jadi nggak perlu bisa dipilih.
-  const PERUSAHAAN_KITA = 'PT. Karya Daya Lentera';
+  // Perusahaan penanda tangan = perusahaan dari template yang dipilih.
+  const [templateId, setTemplateId] = useState<TemplateId>('kdl');
+  const template = TEMPLATE_OPTIONS.find((t) => t.id === templateId) ?? TEMPLATE_OPTIONS[0];
+  const PERUSAHAAN_KITA = template.name;
   const [signPhone, setSignPhone] = useState('');
 
   const updateItem = (id: string, patch: Partial<QuotationItem>) => {
@@ -239,6 +268,7 @@ export function QuotationWidget({ role }: { role: Role }) {
     setExclude('Asuransi Manpower');
     setSignName('');
     setSignPhone('');
+    setTemplateId('kdl');
     setEditingId(null);
   };
 
@@ -332,6 +362,7 @@ export function QuotationWidget({ role }: { role: Role }) {
     setExclude(q.exclude);
     setSignName(q.signName);
     setSignPhone(q.signPhone);
+    setTemplateId(templateFromSignCompany(q.signCompany));
     setShowForm(true);
   };
 
@@ -432,6 +463,7 @@ export function QuotationWidget({ role }: { role: Role }) {
                   <th className="py-3 px-4">Quotation No.</th>
                   <th className="py-3 px-4">Project</th>
                   <th className="py-3 px-4">Company</th>
+                  <th className="py-3 px-4">Template</th>
                   <th className="py-3 px-4">Tanggal</th>
                   <th className="py-3 px-4 text-right">Total</th>
                   <th className="py-3 px-4 text-center">Aksi</th>
@@ -446,6 +478,7 @@ export function QuotationWidget({ role }: { role: Role }) {
                       <td className="py-3 px-4 font-bold text-slate-800">{q.quotationNo || '-'}</td>
                       <td className="py-3 px-4 text-slate-600">{q.projectName || '-'}</td>
                       <td className="py-3 px-4 text-slate-600">{q.companyName}</td>
+                      <td className="py-3 px-4 text-slate-600">{TEMPLATE_OPTIONS.find((t) => t.id === templateFromSignCompany(q.signCompany))?.headerName}</td>
                       <td className="py-3 px-4 font-mono text-slate-500">{q.tanggal}</td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">Rp {formatRupiah(total)}</td>
                       <td className="py-3 px-4">
@@ -519,6 +552,25 @@ export function QuotationWidget({ role }: { role: Role }) {
         <Card>
           <CardTitle className="mb-4">Isi Data Quotation</CardTitle>
           <div className="space-y-4">
+            <div>
+              <label className={labelClass}>Template (Perusahaan Pengirim)</label>
+              <div className="grid grid-cols-2 gap-2 mt-1">
+                {TEMPLATE_OPTIONS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTemplateId(t.id)}
+                    className={cn(
+                      "flex items-center gap-2 p-2 rounded-lg border text-left transition-colors",
+                      templateId === t.id ? "border-blue-500 bg-blue-50 ring-2 ring-blue-500/20" : "border-slate-200 bg-white hover:bg-slate-50"
+                    )}
+                  >
+                    <img src={t.logo} alt="" className="w-10 h-10 object-contain shrink-0" />
+                    <span className={cn("text-[11px] font-bold leading-tight", templateId === t.id ? "text-blue-700" : "text-slate-700")}>{t.headerName}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
                 <label className={labelClass}>Company (Klien)</label>
@@ -670,10 +722,10 @@ export function QuotationWidget({ role }: { role: Role }) {
             <div ref={previewRef} className="bg-white p-10 text-slate-900 min-w-160" style={{ fontFamily: 'Calibri, Arial, sans-serif', fontSize: '11px' }}>
               {/* Kop */}
               <div className="flex items-start gap-4 mb-8">
-                <img src="/logo.png" alt="Logo" className="w-32 h-auto object-contain shrink-0" />
+                <img src={template.logo} alt="Logo" className={cn(template.logoClass, "h-auto object-contain shrink-0")} />
                 <div className="pt-1">
-                  <div className="font-bold text-[12px]">PT Karya Daya Lentera</div>
-                  <div className="text-[11px] leading-snug">Sovereign Plaza, Lt 12, Jl. TB Simatupang No 36, Cilandak, Jakarta Selatan</div>
+                  <div className="font-bold text-[12px]">{template.headerName}</div>
+                  <div className="text-[11px] leading-snug whitespace-pre-line">{template.address}</div>
                 </div>
               </div>
 
