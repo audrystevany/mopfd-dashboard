@@ -9,6 +9,7 @@ import { Role, WarningLetter } from '../types';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
+import { useConfirm } from '../context/ConfirmContext';
 
 export function WarningLetterWidget({ 
   role, 
@@ -22,6 +23,7 @@ export function WarningLetterWidget({
   filterProject?: string;
 }) {
   const { warningLetters, setWarningLetters, manpowerList, projectHistory, setEmployeeDetailTarget } = useAppContext();
+  const askConfirm = useConfirm();
   
   // Search and Filter States
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,8 +163,8 @@ export function WarningLetterWidget({
     triggerNotification(`Status Surat Peringatan diubah menjadi ${nextStatus}.`);
   };
 
-  const handleDeleteSP = (id: string) => {
-    if (confirm('Apakah Anda yakin ingin menghapus surat peringatan ini secara permanen dari sistem?')) {
+  const handleDeleteSP = async (id: string) => {
+    if (await askConfirm('Apakah kamu yakin mau menghapus surat peringatan ini secara permanen dari sistem?', { title: 'Hapus Surat Peringatan', danger: true })) {
       const before = warningLetters.find((l) => l.id === id);
       setWarningLetters(prev => prev.filter(letter => letter.id !== id));
       api.delete(`/api/warning-letters/${id}`).catch((err) => {

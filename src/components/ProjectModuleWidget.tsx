@@ -12,6 +12,7 @@ import { Role } from '../types';
 import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
+import { useConfirm } from '../context/ConfirmContext';
 
 interface ProjectModuleWidgetProps {
   role: Role;
@@ -38,7 +39,10 @@ export function ProjectModuleWidget({
     setProjectMeta,
     projectHistory,
     setProjectHistory,
+    salaryHistory,
+    rateHistory,
   } = useAppContext();
+  const askConfirm = useConfirm();
   // Default to null, so it shows the project selection menu first
   const [selectedProject, setSelectedProject] = React.useState<string | null>(null);
   const [projectSearch, setProjectSearch] = React.useState("");
@@ -87,7 +91,15 @@ export function ProjectModuleWidget({
       });
     }
   };
-  const handleRemoveRole = (roleToRemove: string) => {
+  const handleRemoveRole = async (roleToRemove: string) => {
+    // Role ini juga dipakai sebagai pilihan Posisi di Gaji & Posisi - minta
+    // konfirmasi dulu. Data gaji/absensi lama yang udah pakai posisi ini
+    // TIDAK ikut kehapus, cuma nggak bisa dipilih lagi buat data baru.
+    const usedCount = salaryHistory.filter((s) => s.position === roleToRemove).length + rateHistory.filter((r) => r.position === roleToRemove).length;
+    const usedNote = usedCount > 0
+      ? `\n\nRole ini masih dipakai di ${usedCount} periode Gaji & Posisi. Data itu tetap aman (tidak ikut terhapus), tapi role ini tidak bisa dipilih lagi untuk data baru.`
+      : '';
+    if (!(await askConfirm(`Apakah kamu yakin mau menghapus role "${roleToRemove}"?${usedNote}`, { title: 'Hapus Role / Posisi', danger: true }))) return;
     const before = refRoles;
     setRefRoles(refRoles.filter(r => r !== roleToRemove));
     api.delete(`/api/reference-list/role/${encodeURIComponent(roleToRemove)}`).catch((err) => {
@@ -159,9 +171,9 @@ export function ProjectModuleWidget({
     setEditingPlacementId(null);
   };
 
-  const handleDeletePlacement = (entry: { id: string; project: string; manpowerId: string }) => {
+  const handleDeletePlacement = async (entry: { id: string; project: string; manpowerId: string }) => {
     const person = manpowerList.find((m) => m.id === entry.manpowerId);
-    if (!window.confirm(`Hapus penugasan ${person?.name || entry.manpowerId} di proyek "${entry.project}" ini? Ini cuma menghapus riwayat penugasannya, bukan data karyawannya.`)) return;
+    if (!(await askConfirm(`Hapus penugasan ${person?.name || entry.manpowerId} di proyek "${entry.project}" ini?\n\nIni cuma menghapus riwayat penugasannya, bukan data karyawannya.`, { title: 'Hapus Penugasan', danger: true }))) return;
     const before = projectHistory.find((p) => p.id === entry.id);
     setProjectHistory((prev) => prev.filter((p) => p.id !== entry.id));
     api.delete(`/api/project-placements/${entry.id}`).catch((err) => {

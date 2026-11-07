@@ -9,6 +9,7 @@ import { useAppContext } from "../store";
 import { useSocket } from "../context/SocketContext";
 import { api } from "../lib/api";
 import { cn } from "../lib/utils";
+import { useConfirm } from '../context/ConfirmContext';
 
 // ============================================================================
 // Quotation (Penawaran Harga) - polanya sama kayak Paklaring: isi form ->
@@ -92,6 +93,7 @@ const formatTanggalPanjang = (iso: string) => {
 
 export function QuotationWidget({ role }: { role: Role }) {
   const { availableRoles } = useAppContext();
+  const askConfirm = useConfirm();
   const previewRef = useRef<HTMLDivElement>(null);
 
   const [showForm, setShowForm] = useState(false);
@@ -333,8 +335,8 @@ export function QuotationWidget({ role }: { role: Role }) {
     setShowForm(true);
   };
 
-  const handleDelete = (q: SavedQuotation) => {
-    if (!window.confirm(`Hapus Quotation "${q.quotationNo || q.projectName}"? Tindakan ini tidak bisa dibatalkan.`)) return;
+  const handleDelete = async (q: SavedQuotation) => {
+    if (!(await askConfirm(`Hapus Quotation "${q.quotationNo || q.projectName}"?\n\nTindakan ini tidak bisa dibatalkan.`, { title: 'Hapus Quotation', danger: true }))) return;
     setSavedList((prev) => prev.filter((x) => x.id !== q.id));
     if (editingId === q.id) {
       resetForm();

@@ -15,6 +15,7 @@ import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { Role, Manpower, SalaryHistoryEntry, RateHistoryEntry, RoleHistoryEntry, ProjectPlacementEntry } from '../types';
 import { getActiveDefaultHarianEntry, getActiveDefaultBulananEntry, getActiveProjectHarianEntry, getActiveProjectBulananEntry } from '../lib/rateResolver';
+import { useConfirm } from '../context/ConfirmContext';
 
 // ============================================================================
 // DATA LAYER
@@ -234,6 +235,7 @@ export function MandaysSiteDetailWidget({
   onBack: () => void;
 }) {
   const { manpowerList, employees, setEmployees, setManpowerList, salaryHistory, setSalaryHistory, rateHistory, setRateHistory, projectHistory, setProjectHistory, setRoleHistory, attendanceHistory, setAttendanceHistory, availableRoles: refRoles, setEmployeeDetailTarget } = useAppContext();
+  const askConfirm = useConfirm();
 
   const roster: RosterPerson[] = useMemo(() => {
     // FIX: sebelumnya roster (dan headcount) diambil dari manpowerList.project,
@@ -372,8 +374,8 @@ export function MandaysSiteDetailWidget({
   // (Detail Manpower). Ini cuma menghapus SEMUA riwayat penempatan orang itu
   // di proyek ini (bukan data karyawannya), jadi dia bakal ilang dari
   // roster/absensi/rekap proyek ini mulai sekarang.
-  const handleRemoveFromProject = (personId: string, personName: string) => {
-    if (!window.confirm(`Hapus penugasan ${personName} dari proyek "${projectName}" ini? Riwayat kehadiran yang udah tercatat TETAP ada, cuma penugasannya yang dihapus.`)) return;
+  const handleRemoveFromProject = async (personId: string, personName: string) => {
+    if (!(await askConfirm(`Hapus penugasan ${personName} dari proyek "${projectName}" ini?\n\nRiwayat kehadiran yang udah tercatat TETAP ada, cuma penugasannya yang dihapus.`, { title: 'Hapus Penugasan', danger: true }))) return;
     const entriesToRemove = projectHistory.filter((p) => p.manpowerId === personId && p.project === projectName);
     if (entriesToRemove.length === 0) return;
     setProjectHistory((prev) => prev.filter((p) => !(p.manpowerId === personId && p.project === projectName)));

@@ -18,6 +18,7 @@ import { resolveHarianRate, getPositionsOnDate } from '../lib/rateResolver';
 import { useSocket } from '../context/SocketContext';
 import { Role, Manpower, WarningLetter, AttendanceLogEntry } from '../types';
 import { STATUS_COLORS, COLORS } from './constants';
+import { useConfirm } from '../context/ConfirmContext';
 
 // ============================================================================
 // Payroll period helpers: periode gajian TETAP tanggal 12-25 dan 26-11 (bulan
@@ -171,6 +172,7 @@ function PeriodNavigator({ period, onChange }: { period: PayrollPeriod; onChange
 
 export function AttendanceWidget({ role, detailed = false }: { role: Role; detailed?: boolean }) {
   const { manpowerList, attendanceHistory: history, setAttendanceHistory: setHistory, warningLetters, projectHistory, employees, rateHistory, salaryHistory, setEmployeeDetailTarget } = useAppContext();
+  const askConfirm = useConfirm();
   const todayStr = toDateStr(new Date());
 
   React.useEffect(() => {
@@ -461,11 +463,17 @@ export function AttendanceWidget({ role, detailed = false }: { role: Role; detai
     savePerson(id, { role: position }, `Posisi berhasil diubah menjadi ${position}`);
 
   // Ubah status SEMUA yang dicentang sekaligus (1 request ke server).
-  const handleBulkStatus = (nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
+  const handleBulkStatus = async (nextStatus: 'Hadir' | 'Standby' | 'Cuti' | 'Tidak Hadir') => {
     if (!selectedDate) return;
     const date = selectedDate;
     const targets = currentRecords.filter(m => selectedIds.has(m.id));
     if (targets.length === 0) return;
+    // Konfirmasi dulu - ubah massal gampang kepencet & langsung kepake di
+    // rekap gaji. Sebut tanggal, status, & (sebagian) nama yang kena.
+    const names = targets.slice(0, 5).map(m => `- ${m.name}`).join('\n') + (targets.length > 5 ? `\n...dan ${targets.length - 5} lainnya` : '');
+    const shiftNote = nextStatus === 'Hadir' ? ' (shift Pagi & Siang)' : '';
+    const dateLabel = new Date(date).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    if (!(await askConfirm(`Apakah kamu yakin mau menandai ${targets.length} karyawan sebagai ${nextStatus}${shiftNote} pada ${dateLabel}?\n\n${names}`, { title: 'Ubah Absensi Sekaligus', confirmText: `Ya, Tandai ${nextStatus}` }))) return;
     const updates = targets.map(m => ({ ...m, ...statusPatch(m, nextStatus, 'Pagi & Siang') }));
     applyLocal(date, updates);
     api.post('/api/attendance/bulk', { records: updates.map(u => attendancePayload(date, u)) })

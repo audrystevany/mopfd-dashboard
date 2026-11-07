@@ -4,6 +4,7 @@ import { Card, CardTitle } from './Card';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role } from '../types';
+import { useConfirm } from '../context/ConfirmContext';
 
 // ============================================================================
 // Manajemen Pengguna - tempat admin menyetujui akun hasil pendaftaran mandiri
@@ -43,6 +44,7 @@ const formatTanggal = (iso: string | null) => {
 };
 
 export function UserManagementWidget({ role }: { role: Role }) {
+  const askConfirm = useConfirm();
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [notif, setNotif] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
@@ -77,14 +79,15 @@ export function UserManagementWidget({ role }: { role: Role }) {
   };
 
   const handleSetujui = (u: AppUser) => patchUser(u.id, { isActive: true }, `Akun ${u.name || u.email} disetujui.`);
-  const handleNonaktifkan = (u: AppUser) => {
-    if (!window.confirm(`Nonaktifkan akun ${u.name || u.email}? Dia nggak akan bisa masuk lagi sampai diaktifkan ulang.`)) return;
+  const handleNonaktifkan = async (u: AppUser) => {
+    if (!(await askConfirm(`Nonaktifkan akun ${u.name || u.email}?\n\nAkun ini nggak akan bisa masuk lagi sampai diaktifkan ulang.`, { title: 'Nonaktifkan Akun', confirmText: 'Ya, Nonaktifkan', danger: true }))) return;
     patchUser(u.id, { isActive: false }, `Akun ${u.name || u.email} dinonaktifkan.`);
   };
-  const handleVerifikasiManual = (u: AppUser) => {
-    if (!window.confirm(
-      `Tandai email ${u.email} sebagai terverifikasi secara manual?\n\nPakai ini kalau email verifikasi nggak sampai ke pendaftar (masalah SMTP/spam) TAPI kamu yakin emailnya benar & orangnya memang berhak.`
-    )) return;
+  const handleVerifikasiManual = async (u: AppUser) => {
+    if (!(await askConfirm(
+      `Tandai email ${u.email} sebagai terverifikasi secara manual?\n\nPakai ini kalau email verifikasi nggak sampai ke pendaftar (masalah SMTP/spam) TAPI kamu yakin emailnya benar & orangnya memang berhak.`,
+      { title: 'Verifikasi Email Manual', confirmText: 'Ya, Verifikasi' }
+    ))) return;
     patchUser(u.id, { emailVerified: true }, `Email ${u.email} ditandai terverifikasi.`);
   };
 
@@ -100,8 +103,8 @@ export function UserManagementWidget({ role }: { role: Role }) {
       .catch((err) => flash(`Gagal reset: ${err.message}`, 'err'));
   };
 
-  const handleHapus = (u: AppUser) => {
-    if (!window.confirm(`Hapus akun ${u.name || u.email} secara permanen? Tindakan ini tidak bisa dibatalkan.`)) return;
+  const handleHapus = async (u: AppUser) => {
+    if (!(await askConfirm(`Hapus akun ${u.name || u.email} secara permanen?\n\nTindakan ini tidak bisa dibatalkan.`, { title: 'Hapus Akun', danger: true }))) return;
     const sebelum = users;
     setUsers((prev) => prev.filter((x) => x.id !== u.id));
     api.delete(`/api/users/${u.id}`)

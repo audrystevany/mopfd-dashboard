@@ -21,6 +21,7 @@ import { saveAs } from "file-saver";
 import { useAppContext } from "../store";
 import { useSocket } from "../context/SocketContext";
 import { api } from "../lib/api";
+import { useConfirm } from '../context/ConfirmContext';
 
 interface PaklaringWidgetProps {
   role: Role;
@@ -73,6 +74,7 @@ const noBorderCell = (
 
 export function PaklaringWidget({ role }: PaklaringWidgetProps) {
   const { employees: realEmployees, projectHistory } = useAppContext();
+  const askConfirm = useConfirm();
   const [showForm, setShowForm] = useState(false);
 
   // Daftar karyawan buat dropdown Paklaring sekarang KONEK ke Database Karyawan
@@ -629,8 +631,8 @@ export function PaklaringWidget({ role }: PaklaringWidgetProps) {
     };
   }, [socket]);
 
-  const handleDeletePaklaring = (item: Paklaring) => {
-    if (!window.confirm(`Hapus surat Paklaring "${item.nomorSurat}" (${item.nama})? Tindakan ini tidak bisa dibatalkan.`)) return;
+  const handleDeletePaklaring = async (item: Paklaring) => {
+    if (!(await askConfirm(`Hapus surat Paklaring "${item.nomorSurat}" (${item.nama})?\n\nTindakan ini tidak bisa dibatalkan.`, { title: 'Hapus Paklaring', danger: true }))) return;
     setPaklaring((prev) => prev.filter((p) => p.id !== item.id));
     // Kalau surat yang lagi dibuka di editor kebetulan yang barusan dihapus, tutup editornya juga
     if (editingId === item.id) {

@@ -20,6 +20,7 @@ import { cn } from '../lib/utils';
 import { Role, Manpower } from '../types';
 import { api } from '../lib/api';
 import { ProjectRecruitment, DEFAULT_PROJECT_RECRUITMENT } from './constants';
+import { useConfirm } from '../context/ConfirmContext';
 
 export function RecruitmentWidget({ 
   role, 
@@ -35,6 +36,7 @@ export function RecruitmentWidget({
   if (role === 'Manpower / Staff') return null;
 
   const { manpowerList, setManpowerList, availableRoles: refRoles, availableProjects: refProjects } = useAppContext();
+  const askConfirm = useConfirm();
 
   // Ambil data Rekrutmen asli dari backend. Fallback ke DEFAULT_PROJECT_RECRUITMENT
   // kalau backend belum jalan.
@@ -284,8 +286,8 @@ export function RecruitmentWidget({
   };
 
   // Handle deleting a request
-  const handleDeleteRequest = (id: string) => {
-    if (confirm('Apakah Anda yakin ingin menghapus permintaan rekrutmen ini?')) {
+  const handleDeleteRequest = async (id: string) => {
+    if (await askConfirm('Apakah kamu yakin mau menghapus permintaan rekrutmen ini?', { title: 'Hapus Permintaan Rekrutmen', danger: true })) {
       const before = recruitmentList.find(r => r.id === id);
       setRecruitmentList(prev => prev.filter(req => req.id !== id));
       api.delete(`/api/recruitment/${id}`).catch((err) => {

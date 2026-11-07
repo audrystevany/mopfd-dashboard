@@ -6,6 +6,7 @@ import { useSocket } from '../context/SocketContext';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role } from '../types';
+import { useConfirm } from '../context/ConfirmContext';
 
 // ============================================================================
 // Sertifikasi Karyawan.
@@ -54,6 +55,7 @@ const sisaHari = (masaBerlaku: string): number | null => {
 
 export function CertificationWidget({ role }: { role: Role }) {
   const { manpowerList, employees, attendanceHistory, setEmployeeDetailTarget } = useAppContext();
+  const askConfirm = useConfirm();
 
   const [list, setList] = useState<Certification[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -166,8 +168,8 @@ export function CertificationWidget({ role }: { role: Role }) {
     flash('Sertifikat berhasil ditambahkan.');
   };
 
-  const handleHapus = (c: Certification) => {
-    if (!window.confirm(`Hapus sertifikat "${c.jenis}" milik ${c.employeeName}?`)) return;
+  const handleHapus = async (c: Certification) => {
+    if (!(await askConfirm(`Apakah kamu yakin mau menghapus sertifikat "${c.jenis}" milik ${c.employeeName}?`, { title: 'Hapus Sertifikat', danger: true }))) return;
     setList((prev) => prev.filter((x) => x.id !== c.id));
     api.delete(`/api/certifications/${c.id}`).catch((err) => {
       if (err?.message?.includes('(404)')) return;

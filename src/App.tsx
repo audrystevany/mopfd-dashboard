@@ -36,6 +36,7 @@ import { SocketProvider, useSocket } from './context/SocketContext';
 import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import Login from './pages/login';
 import { ProfileSettingsModal, AuthUser } from './components/ProfileSettingsModal';
+import { useConfirm, ConfirmProvider } from './context/ConfirmContext';
 
 const ROLES: Role[] = [
   'Super Admin', 
@@ -260,6 +261,7 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
   // pemanggilan yang udah ada di file ini nggak perlu diubah - sekarang cuma
   // nerusin ke sistem toast GLOBAL (bisa dipanggil dari komponen manapun).
   const { showToast } = useToast();
+  const askConfirm = useConfirm();
   const triggerToast = (text: string, type: 'info' | 'success' | 'warning' = 'success') => {
     showToast(text, type);
   };
@@ -536,8 +538,8 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
             </div>
 
             <button
-              onClick={() => {
-                if (!window.confirm('Keluar dari sistem?')) return;
+              onClick={async () => {
+                if (!(await askConfirm('Apakah kamu yakin mau keluar dari sistem?', { title: 'Keluar', confirmText: 'Ya, Keluar' }))) return;
                 window.localStorage.removeItem('token');
                 window.localStorage.removeItem('authUser');
                 window.sessionStorage.removeItem('token');
@@ -1354,9 +1356,11 @@ function AuthGate() {
   return (
     <BrowserRouter>
       <ToastProvider>
-        <SocketProvider>
-          <AppInner authUser={authUser} setAuthUser={setAuthUser} />
-        </SocketProvider>
+        <ConfirmProvider>
+          <SocketProvider>
+            <AppInner authUser={authUser} setAuthUser={setAuthUser} />
+          </SocketProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </BrowserRouter>
   );

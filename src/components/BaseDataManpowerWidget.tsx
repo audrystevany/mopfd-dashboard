@@ -11,6 +11,7 @@ import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { resolveHarianRate, resolveBulananRate } from '../lib/rateResolver';
+import { useConfirm } from '../context/ConfirmContext';
 
 const todayLocal = () => {
   const d = new Date();
@@ -23,6 +24,7 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   // salaryHistory = riwayat gaji per-manpower dengan effective date (terpisah dari
   // manpowerList supaya histori tidak pernah tertimpa/terhapus saat gaji berubah)
   const { manpowerList, setManpowerList, employees, setEmployees, salaryHistory, setSalaryHistory, rateHistory, attendanceHistory, setAttendanceHistory, projectHistory, setProjectHistory, roleHistory, setRoleHistory, availableRoles, availableProjects, setEmployeeDetailTarget } = useAppContext();
+  const askConfirm = useConfirm();
 
   // CATATAN: pemuatan data manpower DIHAPUS dari sini.
   //
@@ -696,8 +698,8 @@ export function BaseDataManpowerWidget({ role, detailed = false, onNavigate }: {
   // baris lama ini bakal muncul lagi begitu halaman di-refresh atau koneksi
   // realtime nyambung ulang, karena fetch manpower berikutnya bakal narik
   // dia balik dari database.
-  const handleDelete = (id: string, name: string) => {
-    if (confirm(`Hapus data GAJI ${name} dari payroll? (Data pribadi di Database Karyawan tidak akan terhapus)`)) {
+  const handleDelete = async (id: string, name: string) => {
+    if (await askConfirm(`Hapus data GAJI ${name} dari payroll?\n\nData pribadi di Database Karyawan tidak akan terhapus.`, { title: 'Hapus Data Gaji', danger: true })) {
       setManpowerList(prev => prev.filter(m => m.id !== id));
       api.delete(`/api/manpower/${id}`).catch((err) => {
         console.error('Gagal hapus data payroll di backend:', err);

@@ -6,6 +6,7 @@ import { cn } from "../lib/utils";
 import { api } from "../lib/api";
 import { Role, Employee, Manpower, WarningLetter, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from "../types";
 import { FIT_TO_WORK_ITEM_LABELS } from "./FittoWorkWidget";
+import { useConfirm } from '../context/ConfirmContext';
 
 interface DatabaseKaryawanWidgetProps {
   role?: Role;
@@ -23,6 +24,7 @@ export default function DatabaseKaryawanWidget({
   // tiap kali karyawan pindah proyek/jabatan di Basis Data Payroll).
   // fitToWorkRecords = hasil checklist Fit to Work terakhir per karyawan.
   const { employees, setEmployees, setManpowerList, manpowerList, warningLetters, setWarningLetters, projectHistory, setProjectHistory, roleHistory, setRoleHistory, fitToWorkRecords, setFitToWorkRecords, salaryHistory, setSalaryHistory, rateHistory, setRateHistory, insuranceList, setInsuranceList, attendanceHistory, setAttendanceHistory, setEmployeeDetailTarget } = useAppContext();
+  const askConfirm = useConfirm();
 
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -182,8 +184,8 @@ export default function DatabaseKaryawanWidget({
   // ada), data si karyawan LAMA (nama, gaji, dll) muncul lagi seolah-olah
   // punya karyawan baru itu. Makanya di sini WAJIB dibersihkan semuanya,
   // bukan cuma dari employees & manpowerList.
-  const handleDelete = (id: string) => {
-    if (!confirm("Hapus data karyawan beserta seluruh data terkait (penempatan, riwayat gaji/rate, SP, absensi, dll)?")) return;
+  const handleDelete = async (id: string) => {
+    if (!(await askConfirm("Apakah kamu yakin mau menghapus data karyawan ini beserta seluruh data terkait (penempatan, riwayat gaji/rate, SP, absensi, dll)?\n\nTindakan ini tidak bisa dibatalkan.", { title: 'Hapus Karyawan', danger: true }))) return;
 
     setEmployees((prev) => prev.filter((e) => e.id !== id));
     setManpowerList((prev) => prev.filter((m) => m.id !== id));

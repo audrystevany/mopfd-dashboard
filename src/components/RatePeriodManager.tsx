@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { CurrencyInput } from './CurrencyInput';
 import { RateHistoryEntry, SalaryHistoryEntry, Role } from '../types';
+import { useConfirm } from '../context/ConfirmContext';
 
 // ============================================================================
 // Kelola Periode Rate - dipakai bareng di EmployeeDetailModal & Gaji Harian
@@ -61,6 +62,7 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     projectHistory, rateHistory, setRateHistory, salaryHistory, setSalaryHistory,
     availableRoles,
   } = useAppContext();
+  const askConfirm = useConfirm();
 
   const emp = employees.find((e) => e.id === employeeId);
   const [showAdd, setShowAdd] = useState(false);
@@ -196,8 +198,8 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     setEditingId(null);
   };
 
-  const handleDelete = (p: RateHistoryEntry | SalaryHistoryEntry) => {
-    if (!window.confirm(`Hapus periode ${p.effectiveFrom} - ${p.effectiveTo || 'sekarang'} (${p.project || 'Default'}${p.position ? ` - ${p.position}` : ''})? Ini beneran hapus baris histori-nya, bukan cuma nonaktifin.`)) return;
+  const handleDelete = async (p: RateHistoryEntry | SalaryHistoryEntry) => {
+    if (!(await askConfirm(`Apakah kamu yakin mau menghapus periode ${p.effectiveFrom} - ${p.effectiveTo || 'sekarang'} (${p.project || 'Default'}${p.position ? ` - ${p.position}` : ''})?\n\nIni beneran hapus baris riwayatnya, bukan cuma nonaktifin.`, { title: 'Hapus Periode Gaji', danger: true }))) return;
     if (isBulanan) {
       setSalaryHistory((prev) => prev.filter((s) => s.id !== p.id));
       api.delete(`/api/salary-history/${p.id}`).catch((err) => { console.error('Gagal hapus periode gaji:', err); setSalaryHistory((prev) => [p as SalaryHistoryEntry, ...prev]); alert(`GAGAL menghapus dari database: ${err.message}`); });
@@ -214,22 +216,25 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
     </div>
   );
 
-  // Posisi cuma relevan utk periode project (bukan Default). Pakai datalist:
-  // bisa pilih dari daftar Role referensi, atau ketik posisi baru.
+  // Posisi cuma relevan utk periode project (bukan Default). Pilihannya
+  // NYAMBUNG ke "Daftar Role / Jabatan" yang dikelola di Modul Proyek ->
+  // Kelola Role & Project (availableRoles) - nggak bisa diketik bebas, biar
+  // nama posisinya selalu sama persis dengan daftar itu. Posisi lama yang
+  // udah nggak ada di daftar tetap ditampilkan biar baris lama masih kebaca.
   const positionInput = (f: PeriodeFormState, setF: React.Dispatch<React.SetStateAction<PeriodeFormState>>) =>
     f.project ? (
       <div>
         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Posisi <span className="text-rose-500">*</span></label>
-        <input
-          list={`posisi-${employeeId}`}
+        <select
           value={f.position}
           onChange={(e) => setF((x) => ({ ...x, position: e.target.value }))}
-          placeholder="Pilih / ketik posisi"
-          className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
-        />
-        <datalist id={`posisi-${employeeId}`}>
-          {availableRoles.map((r) => <option key={r} value={r} />)}
-        </datalist>
+          className="w-full mt-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
+        >
+          <option value="" disabled>Pilih posisi</option>
+          {f.position && !availableRoles.includes(f.position) && <option value={f.position}>{f.position} (tidak ada di daftar Role)</option>}
+          {availableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+        <span className="text-[9px] text-slate-400 block mt-0.5">Posisi belum ada? Tambah dulu di Modul Proyek &rarr; Kelola Role &amp; Project.</span>
       </div>
     ) : null;
 
@@ -247,7 +252,13 @@ export function RatePeriodManager({ employeeId, role, project: fixedProject }: {
       <div className="flex items-center justify-between mb-2">
         <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{fixedProject ? 'Riwayat Gaji & Posisi' : 'Periode Rate'} ({emp.employeeType})</span>
         {!showAdd && !editingId && (
-          <button onClick={() => { setAddForm(emptyForm(fixedProject)); setShowAdd(true); }} className="flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800">
+          <button onClick={() => {
+            // Prefill posisi = jabatan karyawan saat ini (Basis Data Payroll),
+            // kalau jabatan itu ada di daftar Role. Tetap bisa diganti.
+            const currentRole = manpowerList.find((m) => m.id === employeeId)?.role || '';
+            setAddForm({ ...emptyForm(fixedProject), position: availableRoles.includes(currentRole) ? currentRole : '' });
+            setShowAdd(true);
+          }} className="flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800">
             <Plus className="w-3 h-3" /> Tambah Periode
           </button>
         )}
