@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { Role, Employee, Manpower, WarningLetter, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from "../types";
 import { FIT_TO_WORK_ITEM_LABELS } from "./FittoWorkWidget";
 import { useConfirm } from '../context/ConfirmContext';
+import { getDisciplineSummary, levelBadgeClass, levelRowClass, formatSanctionDate, formatRp, normalizeLevel } from '../lib/sanction';
 
 interface DatabaseKaryawanWidgetProps {
   role?: Role;
@@ -23,10 +24,12 @@ export default function DatabaseKaryawanWidget({
   // roleHistory = riwayat penempatan proyek & jabatan resmi (dicatat otomatis
   // tiap kali karyawan pindah proyek/jabatan di Basis Data Payroll).
   // fitToWorkRecords = hasil checklist Fit to Work terakhir per karyawan.
-  const { employees, setEmployees, setManpowerList, manpowerList, warningLetters, setWarningLetters, projectHistory, setProjectHistory, roleHistory, setRoleHistory, fitToWorkRecords, setFitToWorkRecords, salaryHistory, setSalaryHistory, rateHistory, setRateHistory, insuranceList, setInsuranceList, attendanceHistory, setAttendanceHistory, setEmployeeDetailTarget } = useAppContext();
+  const { employees, setEmployees, setManpowerList, manpowerList, warningLetters, setWarningLetters, projectHistory, setProjectHistory, roleHistory, setRoleHistory, fitToWorkRecords, setFitToWorkRecords, salaryHistory, setSalaryHistory, rateHistory, setRateHistory, insuranceList, setInsuranceList, attendanceHistory, setAttendanceHistory, setEmployeeDetailTarget, sanctions, setSanctions } = useAppContext();
   const askConfirm = useConfirm();
 
   const [search, setSearch] = useState("");
+  // Karyawan yang lagi dibuka popup "Status Disiplin"-nya (alasan sanksi dll)
+  const [disciplineTarget, setDisciplineTarget] = useState<Employee | null>(null);
   const [showForm, setShowForm] = useState(false);
   // null = mode Tambah (bikin baru), diisi id = mode Edit (ubah yang udah ada)
   const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
@@ -215,6 +218,16 @@ export default function DatabaseKaryawanWidget({
     setWarningLetters((prev) => prev.filter((w) => w.manpowerId !== id));
     lettersToDelete.forEach((w) => api.delete(`/api/warning-letters/${w.id}`).catch((err) => console.error('Gagal hapus Surat Peringatan:', err)));
 
+    // Sanksi SENGAJA tidak ikut dihapus (catatan blacklist/PHK harus tetap
+    // ada biar orangnya nggak kerekrut lagi). Cuma dilepas dari ID karyawan
+    // ini - kalau nggak, ID yang nanti dipakai ulang buat karyawan baru bakal
+    // "mewarisi" sanksinya. Orangnya tetap kecocok lewat NIK.
+    const sanctionsToUnlink = sanctions.filter((x) => x.manpowerId === id);
+    if (sanctionsToUnlink.length > 0) {
+      setSanctions((prev) => prev.map((x) => (x.manpowerId === id ? { ...x, manpowerId: null } : x)));
+      sanctionsToUnlink.forEach((x) => api.put(`/api/sanctions/${encodeURIComponent(x.id)}`, { employeeId: null }).catch((err) => console.error('Gagal lepas sanksi dari karyawan:', err)));
+    }
+
     const fitToWorkToDelete = fitToWorkRecords.filter((f) => f.manpowerId === id);
     setFitToWorkRecords((prev) => prev.filter((f) => f.manpowerId !== id));
     fitToWorkToDelete.forEach((f) => api.delete(`/api/fit-to-work/${f.id}`).catch((err) => console.error('Gagal hapus Fit to Work:', err)));
@@ -252,15 +265,6 @@ export default function DatabaseKaryawanWidget({
   const matchesEmployee = (letter: WarningLetter, emp: Employee) =>
     letter.manpowerId === emp.id ||
     letter.manpowerName.trim().toLowerCase() === emp.fullName.trim().toLowerCase();
-
-  const SP_SEVERITY: Record<string, number> = { "SP 1": 1, "SP 2": 2, "SP 3": 3, "Blacklist": 4 };
-
-  // Status disiplin AKTIF tertinggi milik karyawan ini (Blacklist > SP3 > SP2 > SP1), atau null kalau bersih
-  const getActiveStatus = (emp: Employee): WarningLetter | null => {
-    const active = warningLetters.filter((l) => l.status === "Aktif" && matchesEmployee(l, emp));
-    if (active.length === 0) return null;
-    return [...active].sort((a, b) => (SP_SEVERITY[b.type] ?? 0) - (SP_SEVERITY[a.type] ?? 0))[0];
-  };
 
   // Seluruh riwayat SP/Blacklist karyawan ini (aktif maupun sudah selesai/batal), terbaru duluan
   const getWarningHistory = (emp: Employee): WarningLetter[] =>
@@ -313,25 +317,6 @@ export default function DatabaseKaryawanWidget({
     return records[0] || null;
   };
 
-  const statusBadgeClass = (type: string) =>
-    cn(
-      "text-[10px] px-2 py-0.5 rounded font-bold uppercase",
-      type === "SP 1" && "bg-amber-100 text-amber-700 border border-amber-200",
-      type === "SP 2" && "bg-orange-100 text-orange-700 border border-orange-200",
-      type === "SP 3" && "bg-rose-100 text-rose-700 border border-rose-200",
-      type === "Blacklist" && "bg-slate-900 text-white border border-slate-900"
-    );
-
-  // Warna 1 baris PENUH di tabel utama, ngikutin status SP/Blacklist karyawan itu.
-  // Kalau bersih (tidak ada SP aktif), baris tetap putih/default.
-  const rowBgClass = (type?: string) =>
-    cn(
-      type === "SP 1" && "bg-amber-50",
-      type === "SP 2" && "bg-orange-50",
-      type === "SP 3" && "bg-rose-50",
-      type === "Blacklist" && "bg-slate-200"
-    );
-
   return (
     <Card>
       <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -376,10 +361,13 @@ export default function DatabaseKaryawanWidget({
           </thead>
           <tbody className="text-xs font-medium divide-y divide-slate-100">
             {filtered.map((emp) => {
-              const activeStatus = getActiveStatus(emp);
+              // Status = tingkat disiplin AKTIF tertinggi gabungan Surat
+              // Peringatan + Sanksi. SP cuma tampil jenisnya; kalau ada Sanksi
+              // aktif, badge-nya bisa diklik buat lihat alasan & detailnya.
+              const discipline = getDisciplineSummary(emp, warningLetters, sanctions, matchesEmployee);
               const ftw = getLatestFitToWork(emp);
               return (
-              <tr key={emp.id} className={cn("hover:brightness-95 transition-all", rowBgClass(activeStatus?.type) || "hover:bg-slate-50/50")}>
+              <tr key={emp.id} className={cn("hover:brightness-95 transition-all", levelRowClass(discipline.top || undefined) || "hover:bg-slate-50/50")}>
                 <td className="py-3 px-4 font-mono font-bold text-slate-400 text-[10px]">{emp.nik}</td>
                 <td className="py-3 px-4 font-bold">
                   <button onClick={() => setEmployeeDetailTarget(emp.id)} className="text-slate-800 hover:text-blue-600 hover:underline transition-colors text-left">
@@ -392,8 +380,19 @@ export default function DatabaseKaryawanWidget({
                 <td className="py-3 px-4 text-slate-600 max-w-[160px] truncate" title={emp.address}>{emp.address || <span className="text-slate-300">-</span>}</td>
                 <td className="py-3 px-4 text-slate-600">{emp.emergencyContactPhone || <span className="text-slate-300">-</span>}</td>
                 <td className="py-3 px-4 text-center">
-                  {activeStatus ? (
-                    <span className={statusBadgeClass(activeStatus.type)}>{activeStatus.type}</span>
+                  {discipline.top && discipline.activeSanctions.length > 0 ? (
+                    <button
+                      onClick={() => setDisciplineTarget(emp)}
+                      className="inline-flex flex-col items-center gap-0.5 group"
+                      title={`${discipline.activeSanctions[0].category}: ${discipline.activeSanctions[0].chronology}`}
+                    >
+                      <span className={levelBadgeClass(discipline.top)}>{normalizeLevel(discipline.top)}</span>
+                      <span className="text-[9px] font-bold text-blue-600 group-hover:underline">
+                        Lihat alasan{discipline.activeSanctions.length + discipline.activeLetters.length > 1 ? ` (${discipline.activeSanctions.length + discipline.activeLetters.length})` : ''}
+                      </span>
+                    </button>
+                  ) : discipline.top ? (
+                    <span className={levelBadgeClass(discipline.top)}>{discipline.top}</span>
                   ) : (
                     <span className="text-[10px] px-2 py-0.5 rounded font-bold uppercase bg-emerald-50 text-emerald-600 border border-emerald-100">
                       Bersih
@@ -637,6 +636,54 @@ export default function DatabaseKaryawanWidget({
         </div>
       )}
 
+      {/* Popup Status Disiplin: semua Sanksi & SP yang masih Aktif, lengkap
+          dengan alasan/kronologinya. */}
+      {disciplineTarget && (() => {
+        const d = getDisciplineSummary(disciplineTarget, warningLetters, sanctions, matchesEmployee);
+        return (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4" onClick={() => setDisciplineTarget(null)}>
+            <div className="bg-white rounded-2xl w-full max-w-xl max-h-[85vh] overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <div className="flex justify-between items-start gap-4 p-6 border-b border-slate-100">
+                <div>
+                  <h2 className="font-bold text-base text-slate-800">Status Disiplin — {disciplineTarget.fullName}</h2>
+                  <p className="text-[11px] text-slate-400 mt-1">Sanksi & Surat Peringatan yang masih berstatus Aktif.</p>
+                </div>
+                <button onClick={() => setDisciplineTarget(null)} className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors shrink-0">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-6 space-y-3">
+                {d.activeSanctions.map((x) => (
+                  <div key={x.id} className="border border-slate-200 rounded-xl p-4">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className={levelBadgeClass(x.adminSanction)}>{x.adminSanction}</span>
+                      <span className="text-[10px] font-mono text-slate-500">{formatSanctionDate(x.date)}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+                      <div><span className="text-slate-400">Project</span><br /><span className="font-bold text-slate-700">{x.project}</span></div>
+                      <div><span className="text-slate-400">Posisi</span><br /><span className="font-bold text-slate-700">{x.position || '-'}</span></div>
+                      <div><span className="text-slate-400">Findings Category</span><br /><span className="font-bold text-slate-700">{x.category}</span></div>
+                      <div><span className="text-slate-400">Divisi</span><br /><span className="font-bold text-slate-700">{x.division || '-'}</span></div>
+                      <div className="col-span-2"><span className="text-slate-400">Kronologi / Alasan</span><br /><span className="text-slate-700 whitespace-pre-line">{x.chronology}</span></div>
+                      <div><span className="text-slate-400">Sanksi Denda</span><br /><span className="font-bold text-slate-700">{formatRp(x.fine)}</span></div>
+                      <div><span className="text-slate-400">Lampiran</span><br /><span className="font-bold text-slate-700">{x.attachmentCount > 0 ? `${x.attachmentCount} foto (lihat di menu Sanksi)` : 'N/A'}</span></div>
+                    </div>
+                  </div>
+                ))}
+                {d.activeLetters.map((l) => (
+                  <div key={l.id} className="flex items-center justify-between border border-slate-200 rounded-xl px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className={levelBadgeClass(l.type)}>{l.type}</span>
+                      <span className="text-[11px] text-slate-500">Surat Peringatan</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-500">{l.dateIssued}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </Card>
   );
 }

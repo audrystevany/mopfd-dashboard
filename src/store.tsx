@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { Manpower, Employee, KpiData, WarningLetter, InsuranceData, InvoiceData, SalaryHistoryEntry, RateHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from './types';
+import { Manpower, Employee, KpiData, WarningLetter, InsuranceData, InvoiceData, SalaryHistoryEntry, RateHistoryEntry, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry, Sanction } from './types';
 import { mockManpower, mockKpi, mockInsurance, mockInvoices } from './data';
 import { useSocket } from './context/SocketContext';
 import { api } from './lib/api';
@@ -61,6 +61,8 @@ interface AppContextType {
   setKpiList: React.Dispatch<React.SetStateAction<KpiData[]>>;
   warningLetters: WarningLetter[];
   setWarningLetters: React.Dispatch<React.SetStateAction<WarningLetter[]>>;
+  sanctions: Sanction[];
+  setSanctions: React.Dispatch<React.SetStateAction<Sanction[]>>;
   insuranceList: InsuranceData[];
   setInsuranceList: React.Dispatch<React.SetStateAction<InsuranceData[]>>;
   invoiceList: InvoiceData[];
@@ -246,6 +248,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         console.warn('Gagal ambil data Surat Peringatan dari backend, pakai data contoh (mock) dulu.');
       });
+  }, []);
+  // Sanksi manpower - foto lampiran TIDAK ikut diambil di sini (cuma
+  // jumlahnya), diambil terpisah pas mau ditampilkan.
+  const [sanctions, setSanctions] = useState<Sanction[]>([]);
+  useEffect(() => {
+    api.get('/api/sanctions')
+      .then((data: any[]) => setSanctions(data.map((x) => ({
+          id: x.sanctionId, manpowerId: x.employeeId ?? null, name: x.name, nik: x.nik ?? null, project: x.project,
+          position: x.position ?? null, date: x.date, category: x.category, chronology: x.chronology,
+          adminSanction: x.adminSanction, fine: x.fine ?? null, division: x.division ?? null, status: x.status,
+          attachmentCount: x.attachmentCount || 0, createdBy: x.createdBy ?? null, createdAt: x.createdAt,
+        }))))
+      .catch(() => console.warn('Gagal ambil data Sanksi dari backend, pakai data kosong dulu.'));
   }, []);
   const [insuranceList, setInsuranceList] = useState<InsuranceData[]>(mockInsurance);
 
@@ -550,6 +565,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     const onWarningLetterDeleted = (p: { id: string }) => setWarningLetters((prev) => removeBy(prev, p.id, (x) => x.id));
 
+    // ---- Sanksi ----
+    const onSanctionChange = (x: any) => {
+      const mapped: Sanction = {
+          id: x.sanctionId, manpowerId: x.employeeId ?? null, name: x.name, nik: x.nik ?? null, project: x.project,
+          position: x.position ?? null, date: x.date, category: x.category, chronology: x.chronology,
+          adminSanction: x.adminSanction, fine: x.fine ?? null, division: x.division ?? null, status: x.status,
+          attachmentCount: x.attachmentCount || 0, createdBy: x.createdBy ?? null, createdAt: x.createdAt,
+        };
+      setSanctions((prev) => upsertBy(prev, mapped, (s) => s.id));
+    };
+    const onSanctionDeleted = (p: { id: string }) => setSanctions((prev) => removeBy(prev, p.id, (s) => s.id));
+
     // ---- Invoice ----
     const onInvoiceChange = (inv: any) => {
       const mapped: InvoiceData = {
@@ -657,6 +684,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     socket.on('warning-letter:created', onWarningLetterChange);
     socket.on('warning-letter:updated', onWarningLetterChange);
     socket.on('warning-letter:deleted', onWarningLetterDeleted);
+    socket.on('sanction:created', onSanctionChange);
+    socket.on('sanction:updated', onSanctionChange);
+    socket.on('sanction:deleted', onSanctionDeleted);
     socket.on('invoice:created', onInvoiceChange);
     socket.on('invoice:updated', onInvoiceChange);
     socket.on('invoice:deleted', onInvoiceDeleted);
@@ -698,6 +728,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       socket.off('warning-letter:created', onWarningLetterChange);
       socket.off('warning-letter:updated', onWarningLetterChange);
       socket.off('warning-letter:deleted', onWarningLetterDeleted);
+      socket.off('sanction:created', onSanctionChange);
+      socket.off('sanction:updated', onSanctionChange);
+      socket.off('sanction:deleted', onSanctionDeleted);
       socket.off('invoice:created', onInvoiceChange);
       socket.off('invoice:updated', onInvoiceChange);
       socket.off('invoice:deleted', onInvoiceDeleted);
@@ -741,6 +774,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setKpiList,
       warningLetters,
       setWarningLetters,
+      sanctions,
+      setSanctions,
       insuranceList,
       setInsuranceList,
       invoiceList,

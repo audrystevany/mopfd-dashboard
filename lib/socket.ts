@@ -34,6 +34,7 @@ export type ResourceName =
   | "attendance"
   | "attendance-log"
   | "warning-letter"
+  | "sanction"
   | "invoice"
   | "paklaring"
   | "fit-to-work"

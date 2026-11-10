@@ -2,6 +2,7 @@ import manpowerRoutes from "./routes/manpower";
 import employeeRoutes from "./routes/employee";
 import attendanceRoutes from "./routes/attendance";
 import warningLetterRoutes from "./routes/warningLetter";
+import sanctionRoutes from "./routes/sanction";
 import invoiceRoutes from "./routes/invoice";
 import paklaringRoutes from "./routes/paklaring";
 import fitToWorkRoutes from "./routes/fitToWork";
@@ -35,7 +36,9 @@ async function startServer() {
   const app = express();
   const PORT = 80;
 
-  app.use(express.json());
+  // Limit dinaikkan dari default 100kb: Sanksi mengirim foto lampiran
+  // (sudah dikompres di browser) di dalam body JSON.
+  app.use(express.json({ limit: "15mb" }));
 
   // CATATAN KEAMANAN:
   // Middleware RBAC berbasis header 'x-user-role' SUDAH DIHAPUS. Header itu
@@ -57,6 +60,7 @@ async function startServer() {
   app.use("/api/employees", employeeRoutes);
   app.use("/api/attendance", attendanceRoutes);
   app.use("/api/warning-letters", warningLetterRoutes);
+  app.use("/api/sanctions", sanctionRoutes);
   app.use("/api/invoices", invoiceRoutes);
   app.use("/api/paklaring", paklaringRoutes);
   app.use("/api/fit-to-work", fitToWorkRoutes);

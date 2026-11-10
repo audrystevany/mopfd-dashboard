@@ -27,6 +27,7 @@ import { CertificationWidget } from './components/CertificationWidget';
 import { FinanceProjectWidget } from './components/FinanceProjectWidget';
 import { QuotationWidget } from './components/QuotationWidget';
 import { FeeCalculatorWidget } from './components/FeeCalculatorWidget';
+import { SanctionWidget } from './components/SanctionWidget';
 import { EmployeeDetailModal } from './components/EmployeeDetailModal';
 import { cn } from './lib/utils';
 import { api } from './lib/api';
@@ -123,7 +124,7 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
   const [activeWorkspace, setActiveWorkspace] = useState<'overview' | 'operations' | 'finance' | 'governance' | 'export'>('overview');
   
   // Tab states inside workspaces
-  const [operationsTab, setOperationsTab] = useState<'database-karyawan' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work' | 'sertifikasi'>('database-karyawan');
+  const [operationsTab, setOperationsTab] = useState<'database-karyawan' | 'attendance' | 'projects' |'paklaring' | 'fit-to-work' | 'sertifikasi' | 'sanksi'>('database-karyawan');
   const [financeTab, setFinanceTab] = useState<'base' | 'salary' | 'projection' | 'compliance' | 'invoice' | 'quotation'>('base');
   const [salarySubTab, setSalarySubTab] = useState<'bulanan' | 'harian' | 'mandays-payroll' | 'basis-data'>('bulanan');
   const [governanceTab, setGovernanceTab] = useState<'chart' | 'rbac' | 'users'>('chart');
@@ -921,6 +922,19 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
                         </button>
                       )}
 
+                      {/* Sanksi ikut hak akses Surat Peringatan (m12) - sama-sama modul disiplin. */}
+                      {hasAccess('m12') && (
+                        <button
+                          onClick={() => { bumpNav(); setOperationsTab('sanksi'); }}
+                          className={cn(
+                            "pb-3 text-xs font-bold tracking-tight border-b-2 transition-all cursor-pointer whitespace-nowrap",
+                            operationsTab === 'sanksi' ? "border-blue-600 text-blue-600" : "border-transparent text-slate-400 hover:text-slate-600"
+                          )}
+                        >
+                           Sanksi
+                        </button>
+                      )}
+
                     </div>
 
                     {/* Rendering the appropriate component based on selected Tab */}
@@ -988,6 +1002,16 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
                           <CertificationWidget role={role} />
                         ) : (
                           renderRbacShield('Sertifikasi', 'Anda tidak memiliki hak akses untuk modul Sertifikasi.')
+                        )}
+                      </div>
+                    )}
+
+                    {operationsTab === 'sanksi' && (
+                      <div>
+                        {hasAccess('m12') ? (
+                          <SanctionWidget role={role} />
+                        ) : (
+                          renderRbacShield('Sanksi', 'Anda tidak memiliki hak akses untuk modul Sanksi.')
                         )}
                       </div>
                     )}

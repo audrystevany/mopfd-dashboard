@@ -229,3 +229,25 @@ export interface AttendanceLogEntry {
   changedBy: string;  // nama user yang mengubah
   createdAt: string;  // ISO datetime
 }
+
+// Satu baris Sanksi manpower (Pusat Operasional -> Sanksi). Orangnya boleh
+// ada di Database Karyawan (manpowerId terisi) atau tidak (mis. blacklist
+// orang luar) - dicocokkan ke Database Karyawan lewat ID, cadangannya NIK.
+export interface Sanction {
+  id: string;
+  manpowerId?: string | null;
+  name: string;
+  nik?: string | null;
+  project: string;
+  position?: string | null;
+  date: string;            // YYYY-MM-DD - tanggal sanksi
+  category: string;        // Findings Category: General Work / WAH / Criminal / ...
+  chronology: string;      // Kronologi
+  adminSanction: string;   // Sanksi Administratif: Teguran Tertulis / SP1 / SP2 / SP3 / PHK / Blacklist / ...
+  fine?: number | null;    // Sanksi Denda (Rp)
+  division?: string | null;
+  status: 'Aktif' | 'Selesai' | 'Batal';
+  attachmentCount: number; // jumlah foto lampiran (fotonya diambil terpisah)
+  createdBy?: string | null;
+  createdAt?: string;
+}

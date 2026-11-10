@@ -411,3 +411,41 @@ model Certification {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
+
+// Sanksi manpower (Pusat Operasional -> Sanksi). Satu baris = satu orang
+// kena satu sanksi. Orangnya boleh ada di Database Karyawan (employeeId
+// terisi) atau tidak (mis. blacklist orang luar) - pencocokan ke Database
+// Karyawan pakai employeeId, cadangannya pakai NIK.
+model Sanction {
+  id            String   @id @default(uuid())
+  sanctionId    String   @unique // ID yang dipakai di frontend
+  employeeId    String?  // EMP-xxx kalau orangnya ada di Database Karyawan
+  name          String
+  nik           String?
+  project       String
+  position      String?
+  date          String   // "YYYY-MM-DD" - tanggal sanksi
+  category      String   // Findings Category: General Work / WAH / Criminal / ...
+  chronology    String   // Kronologi
+  adminSanction String   // Sanksi Administratif: Teguran Tertulis / SP1 / SP2 / SP3 / PHK / Blacklist / ...
+  fine          Float?   // Sanksi Denda (Rp)
+  division      String?  // EPC / Service / ...
+  status        String   @default("Aktif") // 'Aktif' | 'Selesai' | 'Batal'
+  createdBy     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([date])
+}
+
+// Foto lampiran sanksi, disimpan sebagai data URL gambar yang sudah
+// dikompres di browser. Dipisah dari Sanction biar daftar sanksi tetap
+// ringan - foto baru diambil pas mau ditampilkan.
+model SanctionAttachment {
+  id         String   @id @default(uuid())
+  sanctionId String   // merujuk ke Sanction.sanctionId
+  dataUrl    String
+  createdAt  DateTime @default(now())
+
+  @@index([sanctionId])
+}

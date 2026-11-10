@@ -5,6 +5,7 @@ import { cn } from '../lib/utils';
 import { Employee, WarningLetter, Role, RateHistoryEntry, SalaryHistoryEntry } from '../types';
 import { FIT_TO_WORK_ITEM_LABELS } from './FittoWorkWidget';
 import { RatePeriodManager } from './RatePeriodManager';
+import { sanctionMatchesEmployee, sortSanctions, levelBadgeClass, formatSanctionDate, formatRp } from '../lib/sanction';
 
 // Rate project-specific YANG SEDANG AKTIF (kalau ada) buat satu karyawan+
 // project, format ringkas buat ditampilkan di samping nama proyek. Kalau
@@ -66,6 +67,7 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
     fitToWorkRecords,
     salaryHistory,
     rateHistory,
+    sanctions,
   } = useAppContext();
 
   if (!employeeDetailTarget) return null;
@@ -427,6 +429,44 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
               )}
             </div>
           </div>
+
+          {/* Riwayat Sanksi (menu Sanksi) - beda dari SP, di sini ikut
+              ditampilkan alasan/kronologinya. */}
+          {(() => {
+            const history = sortSanctions(sanctions.filter((x) => sanctionMatchesEmployee(x, detailEmployee)));
+            return (
+              <div>
+                <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Riwayat Sanksi</h3>
+                <div className="space-y-1.5">
+                  {history.length === 0 ? (
+                    <span className="text-[11px] text-slate-400">Tidak ada riwayat sanksi.</span>
+                  ) : history.map((x) => (
+                    <div key={x.id} className="bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={levelBadgeClass(x.adminSanction)}>{x.adminSanction}</span>
+                          <span className="text-[10px] text-slate-500 font-mono">{formatSanctionDate(x.date)}</span>
+                          <span className="text-[10px] text-slate-500">{x.project} · {x.category}</span>
+                        </div>
+                        <span
+                          className={cn(
+                            "text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0",
+                            x.status === "Aktif" ? "bg-emerald-100 text-emerald-700" :
+                            x.status === "Selesai" ? "bg-slate-200 text-slate-600" :
+                            "bg-red-100 text-red-700"
+                          )}
+                        >
+                          {x.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-700 mt-1 whitespace-pre-line">{x.chronology}</p>
+                      {x.fine ? <p className="text-[10px] text-rose-600 font-bold mt-0.5">Denda {formatRp(x.fine)}</p> : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex justify-end px-6 py-4 border-t border-slate-100 bg-slate-50/60 rounded-b-2xl">
