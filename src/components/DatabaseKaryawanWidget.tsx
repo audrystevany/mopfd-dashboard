@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Plus, Search, Edit2, Trash2, X, Eye, ShieldAlert, HeartPulse } from "lucide-react";
 import { Card, CardTitle } from "./Card";
 import { useAppContext } from "../store";
@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { Role, Employee, Manpower, WarningLetter, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from "../types";
 import { FIT_TO_WORK_ITEM_LABELS } from "./FittoWorkWidget";
 import { useConfirm } from '../context/ConfirmContext';
+import { buildWorkStats, EMPTY_WORK_STATS } from '../lib/workStats';
 import { getDisciplineSummary, levelBadgeClass, levelRowClass, formatSanctionDate, formatRp, normalizeLevel } from '../lib/sanction';
 
 interface DatabaseKaryawanWidgetProps {
@@ -28,6 +29,8 @@ export default function DatabaseKaryawanWidget({
   const askConfirm = useConfirm();
 
   const [search, setSearch] = useState("");
+  // Urutan tabel: default (urutan input), project terbanyak, atau hari kerja terbanyak.
+  const [sortBy, setSortBy] = useState<'default' | 'project' | 'hariKerja'>('default');
   // Karyawan yang lagi dibuka popup "Status Disiplin"-nya (alasan sanksi dll)
   const [disciplineTarget, setDisciplineTarget] = useState<Employee | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -247,11 +250,22 @@ export default function DatabaseKaryawanWidget({
     attendanceToDelete.forEach(({ date, project }) => api.delete(`/api/attendance/${date}/${id}/${encodeURIComponent(project)}`).catch((err) => console.error('Gagal hapus absensi:', err)));
   };
 
-  const filtered = employees.filter(
-    (e) =>
-      e.fullName.toLowerCase().includes(search.toLowerCase()) ||
-      e.nik.includes(search)
-  );
+  // Jumlah project & total hari kerja per karyawan (lib/workStats.ts) -
+  // sama persis dengan yang tampil di popup Detail Karyawan.
+  const workStats = useMemo(() => buildWorkStats(projectHistory, attendanceHistory), [projectHistory, attendanceHistory]);
+  const statsOf = (id: string) => workStats.get(id) || EMPTY_WORK_STATS;
+
+  const filtered = employees
+    .filter(
+      (e) =>
+        e.fullName.toLowerCase().includes(search.toLowerCase()) ||
+        e.nik.includes(search)
+    )
+    .sort((a, b) => {
+      if (sortBy === 'project') return statsOf(b.id).projects.length - statsOf(a.id).projects.length || statsOf(b.id).hariKerja - statsOf(a.id).hariKerja;
+      if (sortBy === 'hariKerja') return statsOf(b.id).hariKerja - statsOf(a.id).hariKerja || statsOf(b.id).projects.length - statsOf(a.id).projects.length;
+      return 0;
+    });
 
   // ------------------------------------------------------------------
   // Panel Detail Karyawan (SP/Blacklist + riwayat proyek), semua ditarik
@@ -333,14 +347,25 @@ export default function DatabaseKaryawanWidget({
         </button>
       </div>
 
-      <div className="relative w-full sm:max-w-xs mb-4">
-        <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Cari nama / NIK..."
-          className="pl-9 pr-4 py-1.5 w-full bg-slate-50 border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-medium placeholder:text-slate-400"
-        />
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-4">
+        <div className="relative w-full sm:max-w-xs">
+          <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari nama / NIK..."
+            className="pl-9 pr-4 py-1.5 w-full bg-slate-50 border border-slate-200 text-xs rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 font-medium placeholder:text-slate-400"
+          />
+        </div>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="bg-white border border-slate-200 text-slate-600 text-xs rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold cursor-pointer"
+        >
+          <option value="default">Urutkan: Default</option>
+          <option value="project">Project Terbanyak</option>
+          <option value="hariKerja">Hari Kerja Terbanyak</option>
+        </select>
       </div>
 
       <div className="overflow-x-auto border border-slate-100 rounded-xl">
@@ -354,6 +379,8 @@ export default function DatabaseKaryawanWidget({
               <th className="py-3 px-4">Email</th>
               <th className="py-3 px-4">Alamat</th>
               <th className="py-3 px-4">Kontak Darurat</th>
+              <th className="py-3 px-4 text-center">Jumlah Project</th>
+              <th className="py-3 px-4 text-center">Total Hari Kerja</th>
               <th className="py-3 px-4 text-center">Status</th>
               <th className="py-3 px-4 text-center">Fit to Work</th>
               <th className="py-3 px-4 text-center">Aksi</th>
@@ -379,6 +406,23 @@ export default function DatabaseKaryawanWidget({
                 <td className="py-3 px-4 text-slate-600">{emp.email || <span className="text-slate-300">-</span>}</td>
                 <td className="py-3 px-4 text-slate-600 max-w-[160px] truncate" title={emp.address}>{emp.address || <span className="text-slate-300">-</span>}</td>
                 <td className="py-3 px-4 text-slate-600">{emp.emergencyContactPhone || <span className="text-slate-300">-</span>}</td>
+                {(() => {
+                  const st = statsOf(emp.id);
+                  return (
+                    <>
+                      <td className="py-3 px-4 text-center" title={st.projects.length > 0 ? st.projects.join(', ') : 'Belum pernah ditugaskan ke project'}>
+                        {st.projects.length > 0
+                          ? <span className="font-bold text-slate-800">{st.projects.length}</span>
+                          : <span className="text-slate-300">0</span>}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        {st.hariKerja > 0
+                          ? <span className="font-bold text-slate-800">{st.hariKerja} <span className="text-[10px] font-medium text-slate-400">hari</span></span>
+                          : <span className="text-slate-300">0</span>}
+                      </td>
+                    </>
+                  );
+                })()}
                 <td className="py-3 px-4 text-center">
                   {discipline.top && discipline.activeSanctions.length > 0 ? (
                     <button
@@ -442,7 +486,7 @@ export default function DatabaseKaryawanWidget({
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={10} className="py-10 text-center text-slate-400 text-xs font-medium">
+                <td colSpan={12} className="py-10 text-center text-slate-400 text-xs font-medium">
                   Belum ada data karyawan.
                 </td>
               </tr>

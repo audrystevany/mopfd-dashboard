@@ -13,6 +13,7 @@ import { cn } from '../lib/utils';
 import { useAppContext } from '../store';
 import { api } from '../lib/api';
 import { useConfirm } from '../context/ConfirmContext';
+import { DIVISION_OPTIONS } from '../lib/divisions';
 
 interface ProjectModuleWidgetProps {
   role: Role;
@@ -518,13 +519,17 @@ export function ProjectModuleWidget({
                               {proj === 'Semua' ? (
                                 <span className="text-slate-300 text-xs">-</span>
                               ) : isEditingRow ? (
-                                <input
-                                  type="text"
+                                // Divisi opsional - pilih dari daftar, nggak perlu diketik.
+                                // Nilai lama yang nggak ada di daftar tetap ditampilkan.
+                                <select
                                   value={metaDraft.divisi}
                                   onChange={(e) => setMetaDraft((d) => ({ ...d, divisi: e.target.value }))}
-                                  placeholder="Divisi..."
-                                  className="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                                />
+                                  className="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer"
+                                >
+                                  <option value="">- Tidak ada -</option>
+                                  {metaDraft.divisi && !DIVISION_OPTIONS.includes(metaDraft.divisi) && <option value={metaDraft.divisi}>{metaDraft.divisi}</option>}
+                                  {DIVISION_OPTIONS.map((d) => <option key={d} value={d}>{d}</option>)}
+                                </select>
                               ) : (
                                 <span className="text-xs font-medium text-slate-700">{meta.divisi || <span className="text-slate-300">Belum diisi</span>}</span>
                               )}

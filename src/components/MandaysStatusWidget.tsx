@@ -7,6 +7,7 @@ import { Activity, CalendarDays, Layers } from 'lucide-react';
 import { useAppContext } from '../store';
 import { cn } from '../lib/utils';
 import { Role } from '../types';
+import { DIVISION_OPTIONS } from '../lib/divisions';
 
 // ============================================================================
 // Status Mandays - rekap mandays SELURUH PROYEK, ditarik langsung dari data
@@ -14,7 +15,10 @@ import { Role } from '../types';
 // begitu absensi diisi/diubah di modul manapun.
 //
 // Filter periode: Harian / Bulanan / Tahunan.
-// Mode angka: Total (jumlah semua) atau Rata-rata (per periode).
+// Filter Divisi (divisi project, dari info proyek di Modul Proyek) & Proyek.
+// Mode angka: Total (jumlah semua) atau Rata-rata PER HARI = total dibagi
+// jumlah hari dalam rentang tanggal yang dipilih (dipotong sampai hari ini,
+// biar hari yang belum lewat nggak ikut membagi).
 //
 // Definisi mandays SAMA dengan yang dipakai di Rekap Mandays: status 'Hadir'
 // dihitung 1 manday. Standby dilacak terpisah (bukan manday penuh, tapi tetap
@@ -34,11 +38,13 @@ const labelRentang = "text-[9px] font-bold text-slate-400 uppercase tracking-wid
 const inputRentang = "bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer";
 
 export function MandaysStatusWidget({ role }: { role: Role }) {
-  const { attendanceHistory, manpowerList } = useAppContext();
+  const { attendanceHistory, manpowerList, projectMeta } = useAppContext();
 
   const [periode, setPeriode] = useState<Periode>('bulanan');
   const [mode, setMode] = useState<ModeAngka>('total');
   const [proyekFilter, setProyekFilter] = useState<string>('Semua');
+  const [divisiFilter, setDivisiFilter] = useState<string>('Semua');
+  const divisiOf = (project: string) => projectMeta[project]?.divisi || '';
 
   // ------------------------------------------------------------------
   // RENTANG PERIODE - tiap mode punya kontrolnya sendiri:
@@ -83,10 +89,43 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
     return { batasAwal: `${thnDari}-01-01`, batasAkhir: `${thnSampai}-12-31` };
   }, [periode, tglDari, tglSampai, blnDari, thnBlnDari, blnSampai, thnBlnSampai, thnDari, thnSampai]);
 
-  const daftarProyek = useMemo(
-    () => ['Semua', ...Array.from(new Set(manpowerList.map((m) => m.project).filter(Boolean)))],
-    [manpowerList]
+  // Divisi yang tersedia: daftar baku + divisi lain yang kebetulan udah
+  // tersimpan di info proyek.
+  const daftarDivisi = useMemo(
+    () => ['Semua', ...Array.from(new Set([...DIVISION_OPTIONS, ...Object.values(projectMeta).map((m) => m?.divisi || '').filter(Boolean)]))],
+    [projectMeta]
   );
+
+  // Daftar proyek ikut nyaring sesuai divisi yang dipilih.
+  const daftarProyek = useMemo(() => {
+    const semua = Array.from(new Set([
+      ...manpowerList.map((m) => m.project),
+      ...attendanceHistory.flatMap((h) => h.records.map((r) => r.project)),
+    ].filter(Boolean))).sort();
+    return ['Semua', ...semua.filter((p) => divisiFilter === 'Semua' || divisiOf(p) === divisiFilter)];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manpowerList, attendanceHistory, divisiFilter, projectMeta]);
+
+  // Ganti divisi -> proyek yang dipilih nggak masuk divisi itu, balik ke Semua.
+  React.useEffect(() => {
+    if (!daftarProyek.includes(proyekFilter)) setProyekFilter('Semua');
+  }, [daftarProyek, proyekFilter]);
+
+  // Jumlah hari kalender dalam rentang (inklusif), dipotong sampai hari ini.
+  // Dipakai buat Rata-rata per hari. Tanggal "-31" di mode Bulanan
+  // dinormalkan ke tanggal terakhir bulan itu.
+  const jumlahHari = useMemo(() => {
+    const keUtc = (iso: string) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const akhirBulan = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      return Date.UTC(y, m - 1, Math.min(d, akhirBulan));
+    };
+    const hariIni = tglStr(new Date());
+    const awal = keUtc(batasAwal);
+    const akhir = keUtc(batasAkhir < hariIni ? batasAkhir : hariIni);
+    return Math.max(1, Math.round((akhir - awal) / 86400000) + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batasAwal, batasAkhir]);
 
   // --------------------------------------------------------------------
   // Kelompokkan absensi jadi baris per periode (tanggal / bulan / tahun)
@@ -100,6 +139,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
 
       hari.records.forEach((r) => {
         if (proyekFilter !== 'Semua' && r.project !== proyekFilter) return;
+        if (divisiFilter !== 'Semua' && divisiOf(r.project) !== divisiFilter) return;
 
         // Kunci pengelompokan sesuai periode yang dipilih
         const [y, m, d] = hari.date.split('-');
@@ -148,7 +188,9 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
     }));
 
     const jumlahPeriode = terpakai.length || 1;
-    const bagi = (n: number) => (mode === 'rata' ? n / jumlahPeriode : n);
+    // Rata-rata = total dibagi JUMLAH HARI dalam rentang (bukan jumlah
+    // periode/bulan yang kebetulan ada datanya).
+    const bagi = (n: number) => (mode === 'rata' ? n / jumlahHari : n);
 
     const totMandays = terpakai.reduce((s, r) => s + r.mandays, 0);
     const totStandby = terpakai.reduce((s, r) => s + r.standby, 0);
@@ -170,10 +212,11 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
         jumlahPeriode,
       },
     };
-  }, [attendanceHistory, periode, mode, proyekFilter, batasAwal, batasAkhir]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attendanceHistory, periode, mode, proyekFilter, divisiFilter, projectMeta, batasAwal, batasAkhir, jumlahHari]);
 
   const labelPeriode = periode === 'harian' ? 'hari' : periode === 'bulanan' ? 'bulan' : 'tahun';
-  const suffix = mode === 'rata' ? ` / ${labelPeriode}` : '';
+  const suffix = mode === 'rata' ? ' / hari' : '';
 
   const btnKecil = (aktif: boolean) =>
     cn(
@@ -200,14 +243,23 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
           </div>
         </div>
 
-        {/* Filter proyek */}
-        <select
-          value={proyekFilter}
-          onChange={(e) => setProyekFilter(e.target.value)}
-          className="bg-white border border-slate-200 text-xs rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold text-slate-700 cursor-pointer shadow-sm shrink-0"
-        >
-          {daftarProyek.map((p) => <option key={p} value={p}>{p === 'Semua' ? 'Semua Proyek' : p}</option>)}
-        </select>
+        {/* Filter divisi & proyek */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={divisiFilter}
+            onChange={(e) => setDivisiFilter(e.target.value)}
+            className="bg-white border border-slate-200 text-xs rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold text-slate-700 cursor-pointer shadow-sm shrink-0"
+          >
+            {daftarDivisi.map((d) => <option key={d} value={d}>{d === 'Semua' ? 'Semua Divisi' : d}</option>)}
+          </select>
+          <select
+            value={proyekFilter}
+            onChange={(e) => setProyekFilter(e.target.value)}
+            className="bg-white border border-slate-200 text-xs rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none font-bold text-slate-700 cursor-pointer shadow-sm shrink-0"
+          >
+            {daftarProyek.map((p) => <option key={p} value={p}>{p === 'Semua' ? 'Semua Proyek' : p}</option>)}
+          </select>
+        </div>
       </div>
 
       {/* ---------- RENTANG PERIODE (nyesuaiin mode yang dipilih) ---------- */}
@@ -271,6 +323,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
 
         <span className="text-[9px] text-slate-400 font-medium ml-auto self-center">
           {batasAwal} &rarr; {batasAkhir}
+          {mode === 'rata' && <> &middot; rata-rata dibagi {jumlahHari} hari</>}
         </span>
       </div>
 
@@ -278,7 +331,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-3.5">
           <span className="text-[9px] font-bold text-blue-500 uppercase tracking-wider block">
-            {mode === 'rata' ? 'Rata-rata Mandays' : 'Total Mandays'}
+            {mode === 'rata' ? 'Rata-rata Mandays / Hari' : 'Total Mandays'}
           </span>
           <span className="text-xl font-bold text-blue-700 block mt-1 font-mono">{ringkasan.mandays}</span>
           <span className="text-[9px] text-blue-600/70 block mt-0.5">MD{suffix}</span>
@@ -305,7 +358,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
         <div className="py-12 text-center border border-dashed border-slate-200 rounded-xl">
           <Activity className="w-7 h-7 text-slate-300 mx-auto mb-2" />
           <p className="text-xs text-slate-400">
-            Belum ada data absensi{proyekFilter !== 'Semua' ? ` untuk ${proyekFilter}` : ''}.
+            Belum ada data absensi{proyekFilter !== 'Semua' ? ` untuk ${proyekFilter}` : divisiFilter !== 'Semua' ? ` untuk divisi ${divisiFilter}` : ''}.
           </p>
         </div>
       ) : (
@@ -383,7 +436,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
       <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-100">
         <span className="text-[9px] text-slate-400 font-medium flex items-center gap-1.5">
           <Layers className="w-3 h-3" />
-          {proyekFilter === 'Semua' ? 'Konsolidasi seluruh proyek' : proyekFilter} &middot; {ringkasan.jumlahPeriode} {labelPeriode} terakhir
+          {proyekFilter !== 'Semua' ? proyekFilter : divisiFilter !== 'Semua' ? `Seluruh proyek divisi ${divisiFilter}` : 'Konsolidasi seluruh proyek'} &middot; {ringkasan.jumlahPeriode} {labelPeriode} ada data
         </span>
         <span className="text-[9px] text-slate-400 font-medium flex items-center gap-1.5">
           <CalendarDays className="w-3 h-3" />

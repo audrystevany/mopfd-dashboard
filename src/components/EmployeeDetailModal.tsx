@@ -5,6 +5,7 @@ import { cn } from '../lib/utils';
 import { Employee, WarningLetter, Role, RateHistoryEntry, SalaryHistoryEntry } from '../types';
 import { FIT_TO_WORK_ITEM_LABELS } from './FittoWorkWidget';
 import { RatePeriodManager } from './RatePeriodManager';
+import { buildWorkStats, EMPTY_WORK_STATS } from '../lib/workStats';
 import { sanctionMatchesEmployee, sortSanctions, levelBadgeClass, formatSanctionDate, formatRp } from '../lib/sanction';
 
 // Rate project-specific YANG SEDANG AKTIF (kalau ada) buat satu karyawan+
@@ -68,6 +69,7 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
     salaryHistory,
     rateHistory,
     sanctions,
+    attendanceHistory,
   } = useAppContext();
 
   if (!employeeDetailTarget) return null;
@@ -189,6 +191,34 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
             )}
           </div>
 
+          {/* Ringkasan Kerja - sama dengan kolom Jumlah Project & Total Hari
+              Kerja di tabel Database Karyawan. */}
+          {(() => {
+            const st = buildWorkStats(projectHistory, attendanceHistory).get(detailEmployee.id) || EMPTY_WORK_STATS;
+            return (
+              <div>
+                <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Ringkasan Kerja</h3>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs bg-slate-50 border border-slate-100 rounded-lg p-3">
+                  <div>
+                    <span className="text-slate-400">Jumlah Project</span><br />
+                    <span className="font-bold text-slate-700">{st.projects.length}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Total Hari Kerja</span><br />
+                    <span className="font-bold text-slate-700">{st.hariKerja} hari</span>
+                  </div>
+                  {st.projects.length > 0 && (
+                    <div className="col-span-2 flex flex-wrap gap-1 pt-1">
+                      {st.projects.map((p) => (
+                        <span key={p} className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-100">{p}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Info Kontak */}
           <div>
             <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Informasi Kontak</h3>
@@ -218,8 +248,7 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
               lihat "Periode Rate" di bawah. */}
           {detailEmployee.employeeType === 'Harian' && (
             <div>
-              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Rate Default (Harian)</h3>
-              <p className="text-[10px] text-slate-400 mb-2">Cadangan kalau project belum punya Gaji & Posisi sendiri. Gaji per project lihat di "Penempatan Proyek" di bawah.</p>
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Rate Default (Harian)</h3>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs bg-blue-50 border border-blue-100 rounded-lg p-3 mb-3">
                 <div><span className="text-blue-600/70">Gaji Harian (Full Day)</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.dailyRate || 0).toLocaleString('id-ID')}</span></div>
                 <div><span className="text-blue-600/70">Rate Standby</span><br /><span className="font-bold text-blue-800">Rp {(detailEmployee.standbyRate || 0).toLocaleString('id-ID')}</span></div>
@@ -235,8 +264,7 @@ export function EmployeeDetailModal({ role }: { role: Role }) {
               "Periode Rate" di bawah. */}
           {detailEmployee.employeeType === 'Bulanan' && (
             <div>
-              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Gaji Default (Bulanan)</h3>
-              <p className="text-[10px] text-slate-400 mb-2">Cadangan kalau project belum punya Gaji & Posisi sendiri. Gaji per project lihat di "Penempatan Proyek" di bawah.</p>
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Gaji Default (Bulanan)</h3>
               <div className="bg-blue-50 border border-blue-100 rounded-lg p-3 mb-3">
                 <span className="text-[9px] font-bold text-blue-600 uppercase tracking-wider block">Gaji Default Saat Ini</span>
                 <span className="text-sm font-bold text-blue-800">Rp {(detailEmployee.basicSalary || 0).toLocaleString('id-ID')} / bulan</span>

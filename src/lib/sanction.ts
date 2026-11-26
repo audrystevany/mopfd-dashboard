@@ -9,7 +9,7 @@ import { Employee, Sanction, WarningLetter } from '../types';
 
 export const ADMIN_SANCTION_OPTIONS = ['Teguran Lisan', 'Teguran Tertulis', 'SP1', 'SP2', 'SP3', 'PHK', 'Blacklist'];
 export const CATEGORY_OPTIONS = ['General Work', 'WAH', 'Criminal'];
-export const DIVISION_OPTIONS = ['EPC', 'Service'];
+export { DIVISION_OPTIONS } from './divisions';
 
 // Samakan penulisan: "SP 1" (Surat Peringatan) & "SP1" (Sanksi) dianggap
 // tingkat yang sama.
