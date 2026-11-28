@@ -130,7 +130,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
   // --------------------------------------------------------------------
   // Kelompokkan absensi jadi baris per periode (tanggal / bulan / tahun)
   // --------------------------------------------------------------------
-  const { rows, ringkasan } = useMemo(() => {
+  const { rows, peak, ringkasan } = useMemo(() => {
     const bucket = new Map<string, { mandays: number; standby: number; alpha: number; cuti: number }>();
 
     attendanceHistory.forEach((hari) => {
@@ -187,6 +187,24 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
       'Tidak Hadir': Math.round(r.alpha),
     }));
 
+    // PEAK = titik Mandays (Hadir) TERTINGGI di grafik. Kalau ada beberapa
+    // periode dengan angka tertinggi yang sama, diambil yang paling baru.
+    const labelPanjang = (key: string) => {
+      if (periode === 'harian') {
+        const [y, m, d] = key.split('-');
+        return `${parseInt(d, 10)} ${NAMA_BULAN[parseInt(m, 10) - 1]} ${y}`;
+      }
+      if (periode === 'bulanan') {
+        const [y, m] = key.split('-');
+        return `${NAMA_BULAN[parseInt(m, 10) - 1]} ${y}`;
+      }
+      return key;
+    };
+    const peakIdx = rows.reduce((best, r, i) => (best < 0 || r.Mandays >= rows[best].Mandays ? i : best), -1);
+    const peak = peakIdx >= 0 && rows[peakIdx].Mandays > 0
+      ? { label: rows[peakIdx].label, value: rows[peakIdx].Mandays, labelPanjang: labelPanjang(terpakai[peakIdx].key) }
+      : null;
+
     const jumlahPeriode = terpakai.length || 1;
     // Rata-rata = total dibagi JUMLAH HARI dalam rentang (bukan jumlah
     // periode/bulan yang kebetulan ada datanya).
@@ -204,6 +222,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
 
     return {
       rows,
+      peak,
       ringkasan: {
         mandays: bulatkan(bagi(totMandays)),
         standby: bulatkan(bagi(totStandby)),
@@ -328,7 +347,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
       </div>
 
       {/* ---------- KARTU RINGKASAN ---------- */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-3.5">
           <span className="text-[9px] font-bold text-blue-500 uppercase tracking-wider block">
             {mode === 'rata' ? 'Rata-rata Mandays / Hari' : 'Total Mandays'}
@@ -351,6 +370,12 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
           <span className="text-xl font-bold text-rose-700 block mt-1 font-mono">{ringkasan.alpha}</span>
           <span className="text-[9px] text-rose-600/70 block mt-0.5">orang-hari{suffix}</span>
         </div>
+        {/* Peak: hari/bulan/tahun dengan Mandays tertinggi di grafik */}
+        <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-3.5 col-span-2 lg:col-span-1">
+          <span className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider block">Peak Mandays</span>
+          <span className="text-xl font-bold text-emerald-700 block mt-1 font-mono">{peak ? peak.value : '-'}</span>
+          <span className="text-[9px] text-emerald-600/70 block mt-0.5">{peak ? `MD · ${peak.labelPanjang}` : 'belum ada data'}</span>
+        </div>
       </div>
 
       {/* ---------- GRAFIK ---------- */}
@@ -364,7 +389,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
       ) : (
         <div className="h-70 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={rows} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
+            <AreaChart data={rows} margin={{ top: 24, right: 8, left: -12, bottom: 0 }}>
               {/* Gradasi di bawah garis - bikin tampilannya kayak grafik saham:
                   pekat di dekat garis, memudar ke bawah. */}
               <defs>
@@ -402,22 +427,57 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
                 allowDecimals={false}
                 width={44}
               />
+              {/* Tooltip custom: angka tiap status + baris Peak Mandays di
+                  bawahnya (ditandai kalau titik yang di-hover itu peak-nya). */}
               <RechartsTooltip
-                contentStyle={{
-                  borderRadius: '10px',
-                  border: '1px solid #e2e8f0',
-                  fontSize: '11px',
-                  boxShadow: '0 8px 24px -12px rgba(15,23,42,0.25)',
-                }}
                 cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '4 4' }}
-                formatter={(v: any, n: any) => [`${v} orang-hari`, n]}
+                content={({ active, payload, label }: any) => {
+                  if (!active || !payload || payload.length === 0) return null;
+                  const isPeak = !!peak && label === peak.label;
+                  return (
+                    <div
+                      className="bg-white px-3 py-2.5"
+                      style={{ borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '11px', boxShadow: '0 8px 24px -12px rgba(15,23,42,0.25)' }}
+                    >
+                      <div className="text-slate-700 mb-1.5">{label}</div>
+                      {payload.map((p: any) => (
+                        <div key={p.dataKey} style={{ color: p.color }} className="py-0.5">
+                          {p.name} : {p.value} orang-hari
+                        </div>
+                      ))}
+                      {peak && (
+                        <div className="mt-1.5 pt-1.5 border-t border-slate-100 text-emerald-600 font-semibold">
+                          {isPeak
+                            ? `▲ Peak Mandays : ${peak.value} orang-hari`
+                            : `Peak Mandays : ${peak.value} orang-hari (${peak.labelPanjang})`}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }}
               />
               <Legend verticalAlign="bottom" iconType="plainline" wrapperStyle={{ fontSize: '11px', fontWeight: 600 }} />
 
               {/* Titik data: bulatan PUTIH dengan garis tepi berwarna - lebih
                   kebaca di atas area bergradasi daripada bulatan solid. */}
+              {/* Titik Mandays: bulatan putih bergaris biru. Di titik PEAK,
+                  tulisan "Peak: N" langsung tampil di atasnya (tanpa hover). */}
               <Area type="monotone" dataKey="Mandays" stroke="#2563eb" strokeWidth={2.5} fill="url(#grad-mandays)"
-                dot={{ r: 4, fill: '#fff', stroke: '#2563eb', strokeWidth: 2.5 }}
+                dot={(props: any) => {
+                  const { cx, cy, payload, index } = props;
+                  if (cx == null || cy == null) return <g key={`dot-${index}`} />;
+                  const isPeak = !!peak && payload?.label === peak.label;
+                  return (
+                    <g key={`dot-${index}`}>
+                      <circle cx={cx} cy={cy} r={4} fill="#fff" stroke="#2563eb" strokeWidth={2.5} />
+                      {isPeak && (
+                        <text x={cx} y={cy - 12} textAnchor="middle" fill="#047857" fontSize={11} fontWeight={700}>
+                          Peak: {peak!.value}
+                        </text>
+                      )}
+                    </g>
+                  );
+                }}
                 activeDot={{ r: 6, fill: '#2563eb', stroke: '#fff', strokeWidth: 2.5 }} />
               <Area type="monotone" dataKey="Standby" stroke="#a855f7" strokeWidth={2} fill="url(#grad-standby)"
                 dot={{ r: 3.5, fill: '#fff', stroke: '#a855f7', strokeWidth: 2 }}
