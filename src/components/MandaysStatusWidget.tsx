@@ -34,6 +34,14 @@ const BULAN_SINGKAT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', '
 
 const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
+const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const HARI_SINGKAT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+// Hari dalam minggu dari "YYYY-MM-DD" (pakai UTC biar nggak geser karena zona waktu)
+const hariKe = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+};
+
 const labelRentang = "text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1";
 const inputRentang = "bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none cursor-pointer";
 
@@ -132,6 +140,9 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
   // --------------------------------------------------------------------
   const { rows, peak, ringkasan } = useMemo(() => {
     const bucket = new Map<string, { mandays: number; standby: number; alpha: number; cuti: number }>();
+    // Jumlah orang Hadir per TANGGAL (setelah filter divisi/proyek) - dasar
+    // perhitungan PEAK: hari dengan orang hadir terbanyak.
+    const hadirPerTanggal = new Map<string, number>();
 
     attendanceHistory.forEach((hari) => {
       // Buang tanggal di luar rentang yang dipilih
@@ -151,15 +162,32 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
         if (!bucket.has(key)) bucket.set(key, { mandays: 0, standby: 0, alpha: 0, cuti: 0 });
         const b = bucket.get(key)!;
 
-        if (r.status === 'Hadir') b.mandays += 1;
+        if (r.status === 'Hadir') {
+          b.mandays += 1;
+          hadirPerTanggal.set(hari.date, (hadirPerTanggal.get(hari.date) || 0) + 1);
+        }
         else if (r.status === 'Standby') b.standby += 1;
         else if (r.status === 'Cuti' || r.status === 'Sakit/Izin') b.cuti += 1;
         else if (r.status === 'Tidak Hadir') b.alpha += 1;
       });
     });
 
+    // PEAK per periode = jumlah orang hadir TERBANYAK dalam SATU HARI di
+    // periode itu (bukan total sebulan). Kalau ada beberapa tanggal dengan
+    // angka sama, diambil tanggal paling akhir.
+    const keyOf = (date: string) => {
+      const [y, m] = date.split('-');
+      return periode === 'harian' ? date : periode === 'bulanan' ? `${y}-${m}` : y;
+    };
+    const peakPerKey = new Map<string, { value: number; date: string }>();
+    Array.from(hadirPerTanggal.entries()).sort(([a], [b]) => a.localeCompare(b)).forEach(([date, n]) => {
+      const k = keyOf(date);
+      const cur = peakPerKey.get(k);
+      if (!cur || n >= cur.value) peakPerKey.set(k, { value: n, date });
+    });
+
     const semua = Array.from(bucket.entries())
-      .map(([key, v]) => ({ key, ...v }))
+      .map(([key, v]) => ({ key, ...v, peak: peakPerKey.get(key) || null }))
       .sort((a, b) => a.key.localeCompare(b.key));
 
     // Semua periode dalam rentang dipakai - rentangnya udah dibatasi user
@@ -179,30 +207,35 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
       return key;
     };
 
+    // "Selasa, 15 September 2026" (tooltip & kartu) / "Sel, 15 Sep" (label titik)
+    const tanggalPanjang = (iso: string) => {
+      const [y, m, d] = iso.split('-');
+      return `${NAMA_HARI[hariKe(iso)]}, ${parseInt(d, 10)} ${NAMA_BULAN[parseInt(m, 10) - 1]} ${y}`;
+    };
+    const tanggalSingkat = (iso: string) => {
+      const [, m, d] = iso.split('-');
+      return `${HARI_SINGKAT[hariKe(iso)]}, ${parseInt(d, 10)} ${BULAN_SINGKAT[parseInt(m, 10) - 1]}`;
+    };
+
+    // `peak` & `peakDate` per baris = peak harian periode itu - nggak
+    // digambar sebagai garis, cuma dipakai label titik & tooltip.
     const rows = terpakai.map((r) => ({
       label: labelKey(r.key),
       Mandays: Math.round(r.mandays),
       Standby: Math.round(r.standby),
       'Cuti/Sakit': Math.round(r.cuti),
       'Tidak Hadir': Math.round(r.alpha),
+      peak: r.peak?.value ?? 0,
+      peakDate: r.peak ? tanggalPanjang(r.peak.date) : '',
+      peakDateShort: r.peak ? tanggalSingkat(r.peak.date) : '',
     }));
 
-    // PEAK = titik Mandays (Hadir) TERTINGGI di grafik. Kalau ada beberapa
-    // periode dengan angka tertinggi yang sama, diambil yang paling baru.
-    const labelPanjang = (key: string) => {
-      if (periode === 'harian') {
-        const [y, m, d] = key.split('-');
-        return `${parseInt(d, 10)} ${NAMA_BULAN[parseInt(m, 10) - 1]} ${y}`;
-      }
-      if (periode === 'bulanan') {
-        const [y, m] = key.split('-');
-        return `${NAMA_BULAN[parseInt(m, 10) - 1]} ${y}`;
-      }
-      return key;
-    };
-    const peakIdx = rows.reduce((best, r, i) => (best < 0 || r.Mandays >= rows[best].Mandays ? i : best), -1);
-    const peak = peakIdx >= 0 && rows[peakIdx].Mandays > 0
-      ? { label: rows[peakIdx].label, value: rows[peakIdx].Mandays, labelPanjang: labelPanjang(terpakai[peakIdx].key) }
+    // PEAK TERTINGGI di seluruh rentang = hari dengan orang hadir terbanyak.
+    const tertinggi = Array.from(hadirPerTanggal.entries())
+      .filter(([date]) => terpakai.some((t) => t.key === keyOf(date)))
+      .reduce<[string, number] | null>((best, cur) => (!best || cur[1] >= best[1] ? cur : best), null);
+    const peak = tertinggi && tertinggi[1] > 0
+      ? { value: tertinggi[1], date: tanggalPanjang(tertinggi[0]), label: labelKey(keyOf(tertinggi[0])) }
       : null;
 
     const jumlahPeriode = terpakai.length || 1;
@@ -370,11 +403,11 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
           <span className="text-xl font-bold text-rose-700 block mt-1 font-mono">{ringkasan.alpha}</span>
           <span className="text-[9px] text-rose-600/70 block mt-0.5">orang-hari{suffix}</span>
         </div>
-        {/* Peak: hari/bulan/tahun dengan Mandays tertinggi di grafik */}
+        {/* Peak: jumlah orang hadir terbanyak dalam SATU HARI di rentang ini */}
         <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-3.5 col-span-2 lg:col-span-1">
-          <span className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider block">Peak Mandays</span>
+          <span className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider block">Peak Harian Tertinggi</span>
           <span className="text-xl font-bold text-emerald-700 block mt-1 font-mono">{peak ? peak.value : '-'}</span>
-          <span className="text-[9px] text-emerald-600/70 block mt-0.5">{peak ? `MD · ${peak.labelPanjang}` : 'belum ada data'}</span>
+          <span className="text-[9px] text-emerald-600/70 block mt-0.5">{peak ? `orang hadir · ${peak.date}` : 'belum ada data'}</span>
         </div>
       </div>
 
@@ -433,7 +466,7 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
                 cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '4 4' }}
                 content={({ active, payload, label }: any) => {
                   if (!active || !payload || payload.length === 0) return null;
-                  const isPeak = !!peak && label === peak.label;
+                  const row = payload[0]?.payload;
                   return (
                     <div
                       className="bg-white px-3 py-2.5"
@@ -445,11 +478,11 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
                           {p.name} : {p.value} orang-hari
                         </div>
                       ))}
-                      {peak && (
+                      {row?.peak > 0 && (
                         <div className="mt-1.5 pt-1.5 border-t border-slate-100 text-emerald-600 font-semibold">
-                          {isPeak
-                            ? `▲ Peak Mandays : ${peak.value} orang-hari`
-                            : `Peak Mandays : ${peak.value} orang-hari (${peak.labelPanjang})`}
+                          {periode === 'harian'
+                            ? `Peak : ${row.peak} orang hadir`
+                            : `Peak : ${row.peak} orang hadir, ${row.peakDate}`}
                         </div>
                       )}
                     </div>
@@ -460,19 +493,23 @@ export function MandaysStatusWidget({ role }: { role: Role }) {
 
               {/* Titik data: bulatan PUTIH dengan garis tepi berwarna - lebih
                   kebaca di atas area bergradasi daripada bulatan solid. */}
-              {/* Titik Mandays: bulatan putih bergaris biru. Di titik PEAK,
-                  tulisan "Peak: N" langsung tampil di atasnya (tanpa hover). */}
+              {/* Titik Mandays: bulatan putih bergaris biru + tulisan "Peak: N"
+                  langsung di atasnya. Bulanan/Tahunan: tiap titik nampilin
+                  peak harian periode itu. Harian: tiap titik = 1 hari (peak =
+                  angkanya sendiri), jadi cuma hari tertinggi yang dikasih label. */}
               <Area type="monotone" dataKey="Mandays" stroke="#2563eb" strokeWidth={2.5} fill="url(#grad-mandays)"
                 dot={(props: any) => {
                   const { cx, cy, payload, index } = props;
                   if (cx == null || cy == null) return <g key={`dot-${index}`} />;
-                  const isPeak = !!peak && payload?.label === peak.label;
+                  const tampil = periode === 'harian'
+                    ? !!peak && payload?.label === peak.label
+                    : (payload?.peak || 0) > 0;
                   return (
                     <g key={`dot-${index}`}>
                       <circle cx={cx} cy={cy} r={4} fill="#fff" stroke="#2563eb" strokeWidth={2.5} />
-                      {isPeak && (
+                      {tampil && (
                         <text x={cx} y={cy - 12} textAnchor="middle" fill="#047857" fontSize={11} fontWeight={700}>
-                          Peak: {peak!.value}
+                          {periode === 'harian' ? `Peak: ${payload.peak}` : `Peak ${payload.peak} · ${payload.peakDateShort}`}
                         </text>
                       )}
                     </g>
