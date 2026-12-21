@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { scopeOf, scopedWhere, sendScoped, type ScopedRequest } from "../lib/access";
 import { broadcastChange } from "../lib/socket";
 
 
@@ -16,21 +17,26 @@ function saring(body: any) {
   return bersih;
 }
 
-export async function getPaklaring(req: Request, res: Response) {
+export async function getPaklaring(req: ScopedRequest, res: Response) {
   try {
-    const data = await prisma.paklaring.findMany();
-    res.json(data);
+    // Disaring sesuai cakupan peran (lib/access.ts): PM = proyeknya, Staff = dirinya.
+    const where = scopedWhere(scopeOf(req), { nik: 'nik' });
+    if (!where) {
+      res.json([]);
+      return;
+    }
+    const data = await prisma.paklaring.findMany({ where });
+    sendScoped(req, res, "paklaring", data);
   } catch (err) {
     console.error(err);
-    res.status(500).json({
-      error: "Database error",
-    });
+    res.status(500).json({ error: "Database error" });
   }
 }
 
 export async function createPaklaring(req: Request, res: Response) {
   try {
-    const data = req.body;
+    // Cuma field di FIELD_DIIZINKAN yang disimpan - sisa isi body diabaikan.
+    const data = saring(req.body);
 
     const surat = await prisma.paklaring.create({
       data,

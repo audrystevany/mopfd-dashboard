@@ -9,33 +9,39 @@ import {
 
 import {
   authenticateToken,
-  requireRole,
+  requireWrite,
 } from "../middleware/authMiddleware";
+import { requireRead } from "../lib/access";
+import { validate } from "../middleware/validate";
+import * as R from "../validation/resourceSchemas";
 
 const router = Router();
 
 router.get(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireRead("salary-history"),
   getSalaryHistory
 );
 router.post(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.salaryHistory.create),
   createSalaryHistory
 );
 router.put(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam, body: R.salaryHistory.update }),
   updateSalaryHistory
 );
 router.delete(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam }),
   deleteSalaryHistory
 );
 

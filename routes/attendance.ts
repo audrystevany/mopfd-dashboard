@@ -10,37 +10,46 @@ import {
 
 import {
   authenticateToken,
-  requireRole,
+  requireWrite,
 } from "../middleware/authMiddleware";
+import { requireRead } from "../lib/access";
+import { validate } from "../middleware/validate";
+import * as R from "../validation/resourceSchemas";
 
 const router = Router();
 
 router.get(
   "/",
   authenticateToken,
+  requireRead("attendance"),
   getAttendance
 );
 router.get(
   "/logs",
   authenticateToken,
+  requireRead("attendance-log"),
+  validate({ query: R.attendance.logsQuery }),
   getAttendanceLogs
 );
 router.post(
   "/bulk",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.attendance.bulk),
   bulkUpsertAttendance
 );
 router.post(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.attendance.create),
   upsertAttendance
 );
 router.delete(
   "/:date/:employeeId/:project",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.attendance.deleteParams }),
   deleteAttendance
 );
 

@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { scopeOf, scopedWhere, sendScoped, type ScopedRequest } from "../lib/access";
 import { broadcastChange } from "../lib/socket";
 import { AuthenticatedRequest } from "../middleware/authMiddleware";
 
@@ -52,18 +53,30 @@ async function withAttachmentCount<T extends { sanctionId: string }>(rows: T[]) 
   return rows.map((r) => ({ ...r, attachmentCount: map.get(r.sanctionId) || 0 }));
 }
 
-export async function getSanctions(req: Request, res: Response) {
+export async function getSanctions(req: ScopedRequest, res: Response) {
   try {
-    const data = await prisma.sanction.findMany({ orderBy: [{ date: "desc" }, { createdAt: "desc" }] });
-    res.json(await withAttachmentCount(data));
+    const where = scopedWhere(scopeOf(req), { person: "employeeId", project: "project" });
+    if (!where) {
+      res.json([]);
+      return;
+    }
+    const data = await prisma.sanction.findMany({ where, orderBy: [{ date: "desc" }, { createdAt: "desc" }] });
+    sendScoped(req, res, "sanction", await withAttachmentCount(data));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Database error" });
   }
 }
 
-export async function getSanctionAttachments(req: Request, res: Response) {
+export async function getSanctionAttachments(req: ScopedRequest, res: Response) {
   try {
+    // Lampiran hanya boleh dibuka kalau sanksinya sendiri masuk cakupan user.
+    const where = scopedWhere(scopeOf(req), { person: "employeeId", project: "project" });
+    const boleh = where && (await prisma.sanction.findFirst({ where: { AND: [where, { sanctionId: req.params.id }] }, select: { id: true } }));
+    if (!boleh) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
     const data = await prisma.sanctionAttachment.findMany({
       where: { sanctionId: req.params.id },
       orderBy: { createdAt: "asc" },
@@ -152,5 +165,68 @@ export async function deleteSanction(req: Request, res: Response) {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Delete failed" });
+  }
+}
+
+// ---- Import massal (Import Excel) ----
+const MAX_IMPORT_ROWS = 2000;
+const isYmd = (s: unknown) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
+const digits = (v: unknown) => str(v).replace(/\D/g, "");
+
+// Import banyak sanksi sekaligus (dari Excel "Sanksi Manpower"). Body:
+// { rows: [...] }. Foto lampiran tidak ikut (ditambah lewat Edit). Orangnya
+// otomatis disambungkan ke Database Karyawan kalau NIK-nya cocok.
+export async function bulkCreateSanctions(req: AuthenticatedRequest, res: Response) {
+  const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  if (rows.length === 0 || rows.length > MAX_IMPORT_ROWS) {
+    res.status(400).json({ error: `Jumlah baris harus 1-${MAX_IMPORT_ROWS}.` });
+    return;
+  }
+  try {
+    const employees = await prisma.employee.findMany({ select: { employeeId: true, nik: true } });
+    const byNik = new Map(employees.map((e) => [e.nik.replace(/\D/g, ""), e.employeeId]));
+    const createdBy = req.user?.name || req.user?.email || null;
+    const stamp = Date.now();
+
+    const toCreate: any[] = [];
+    const skipped: { label: string; reason: string }[] = [];
+    rows.forEach((r, i) => {
+      const name = str(r?.name);
+      const label = `${name || "(tanpa nama)"} - ${str(r?.date) || "tanpa tanggal"}`;
+      if (!name || !str(r?.project) || !isYmd(r?.date) || !str(r?.category) || !str(r?.chronology) || !str(r?.adminSanction)) {
+        skipped.push({ label, reason: "Data wajib tidak lengkap/tidak valid" });
+        return;
+      }
+      const nik = digits(r?.nik) || null;
+      const fine = typeof r?.fine === "number" && r.fine > 0 ? Math.round(r.fine) : null;
+      const status = ["Aktif", "Selesai", "Batal"].includes(r?.status) ? r.status : "Aktif";
+      toCreate.push({
+        sanctionId: `SNK-${stamp}-${i}`,
+        employeeId: nik ? byNik.get(nik) ?? null : null,
+        name,
+        nik,
+        project: str(r.project),
+        position: str(r?.position) || null,
+        date: r.date,
+        category: str(r.category),
+        chronology: str(r.chronology),
+        adminSanction: str(r.adminSanction),
+        fine,
+        division: str(r?.division) || null,
+        status,
+        createdBy,
+      });
+    });
+
+    if (toCreate.length > 0) await prisma.sanction.createMany({ data: toCreate });
+    const created = toCreate.length > 0
+      ? (await prisma.sanction.findMany({ where: { sanctionId: { in: toCreate.map((s) => s.sanctionId) } } })).map((s) => ({ ...s, attachmentCount: 0 }))
+      : [];
+    created.forEach((s) => broadcastChange("sanction", "created", s, req));
+    res.status(201).json({ created, skipped });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Database error" });
   }
 }

@@ -1,4 +1,4 @@
-export type Role = 'Super Admin' | 'Admin' | 'HR & Payroll Mgr' | 'Project Manager' | 'Manpower / Staff';
+export type { Role } from './lib/rbacMatrix';
 
 export interface AbsensiData {
   status: string;

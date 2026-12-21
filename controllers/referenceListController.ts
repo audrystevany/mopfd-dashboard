@@ -1,11 +1,12 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { sendScoped, type ScopedRequest } from "../lib/access";
 import { broadcastChange } from "../lib/socket";
 
-export async function getReferenceList(req: Request, res: Response) {
+export async function getReferenceList(req: ScopedRequest, res: Response) {
   try {
     const data = await prisma.referenceList.findMany();
-    res.json(data);
+    sendScoped(req, res, "reference-list", data);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Database error" });

@@ -3,6 +3,10 @@ import { Manpower, Employee, KpiData, WarningLetter, InsuranceData, InvoiceData,
 import { mockManpower, mockKpi, mockInsurance, mockInvoices } from './data';
 import { useSocket } from './context/SocketContext';
 import { api } from './lib/api';
+
+// 403 = peran ini memang nggak berhak melihat data itu -> kosongkan (jangan
+// biarkan data contoh/mock tampil seolah-olah data asli).
+const isForbidden = (err: unknown) => /\(403\)/.test(String((err as any)?.message || ''));
 import { useToast } from './context/ToastContext';
 
 export type DailyAttendance = {
@@ -136,6 +140,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }));
         setEmployees(mapped);
       })
+      .catch((err) => { if (isForbidden(err)) setEmployees([]); throw err; })
       .catch(() => {
         // Backend belum jalan / error - diamkan saja, tetap pakai data contoh.
         console.warn('Gagal ambil data Employee dari backend, pakai data contoh (mock) dulu.');
@@ -166,6 +171,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }));
         setManpowerList(mapped);
       })
+      .catch((err) => { if (isForbidden(err)) setManpowerList([]); throw err; })
       .catch(() => {
         console.warn('Gagal ambil data Manpower dari backend, pakai data contoh (mock) dulu.');
       });
@@ -222,6 +228,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           trend: k.trend,
         })));
       })
+      .catch((err) => { if (isForbidden(err)) setKpiList([]); throw err; })
       .catch(() => console.warn('Gagal ambil data KPI dari backend, pakai data contoh dulu.'));
   }, []);
   const [warningLetters, setWarningLetters] = useState<WarningLetter[]>(mockWarningLetters);
@@ -245,6 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }));
         setWarningLetters(mapped);
       })
+      .catch((err) => { if (isForbidden(err)) setWarningLetters([]); throw err; })
       .catch(() => {
         console.warn('Gagal ambil data Surat Peringatan dari backend, pakai data contoh (mock) dulu.');
       });
@@ -276,6 +284,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           lastChecked: i.lastChecked,
         })));
       })
+      .catch((err) => { if (isForbidden(err)) setInsuranceList([]); throw err; })
       .catch(() => console.warn('Gagal ambil data Asuransi/BPJS dari backend, pakai data contoh dulu.'));
   }, []);
   const [invoiceList, setInvoiceList] = useState<InvoiceData[]>(mockInvoices);
@@ -302,6 +311,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }));
         setInvoiceList(mapped);
       })
+      .catch((err) => { if (isForbidden(err)) setInvoiceList([]); throw err; })
       .catch(() => {
         console.warn('Gagal ambil data Invoice dari backend, pakai data contoh (mock) dulu.');
       });
@@ -355,6 +365,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           changedAt: s.changedAt,
         })));
       })
+      .catch((err) => { if (isForbidden(err)) setSalaryHistory([]); throw err; })
       .catch(() => console.warn('Gagal ambil data Riwayat Gaji dari backend, pakai data contoh dulu.'));
 
     api.get('/api/project-placements')
@@ -369,6 +380,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           isActive: p.isActive,
         })));
       })
+      .catch((err) => { if (isForbidden(err)) setProjectHistory([]); throw err; })
       .catch(() => console.warn('Gagal ambil data Riwayat Penempatan Proyek dari backend, pakai data contoh dulu.'));
 
     api.get('/api/role-history')
@@ -383,6 +395,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           isActive: r.isActive,
         })));
       })
+      .catch((err) => { if (isForbidden(err)) setRoleHistory([]); throw err; })
       .catch(() => console.warn('Gagal ambil data Riwayat Jabatan dari backend, pakai data contoh dulu.'));
   }, []);
   const [fitToWorkRecords, setFitToWorkRecords] = useState<FitToWorkEntry[]>([]);

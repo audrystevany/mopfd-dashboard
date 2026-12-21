@@ -11,6 +11,12 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { useConfirm } from '../context/ConfirmContext';
 
+// Teks dari data (mis. nama karyawan) WAJIB di-escape sebelum disisipkan ke
+// HTML mentah (document.write) - jendela cetak satu origin dengan aplikasi,
+// jadi nama berisi <script> bisa menjalankan kode di sesi user.
+const escapeHtml = (v: unknown) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+
 export function WarningLetterWidget({ 
   role, 
   detailed = false, 
@@ -645,7 +651,7 @@ export function WarningLetterWidget({
                         printWindow.document.write(`
                           <html>
                             <head>
-                              <title>Cetak Surat Peringatan - ${selectedLetter.manpowerName}</title>
+                              <title>Cetak Surat Peringatan - ${escapeHtml(selectedLetter.manpowerName)}</title>
                               <style>
                                 body { font-family: 'Inter', sans-serif; padding: 40px; color: #334155; line-height: 1.6; }
                                 .border-double-custom { border-bottom: 4px double #000; padding-bottom: 8px; margin-bottom: 24px; }

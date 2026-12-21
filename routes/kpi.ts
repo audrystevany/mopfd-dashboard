@@ -4,32 +4,39 @@ import { getKpi, createKpi, updateKpi, deleteKpi } from "../controllers/kpiContr
 
 import {
   authenticateToken,
-  requireRole,
+  requireWrite,
 } from "../middleware/authMiddleware";
+import { requireRead } from "../lib/access";
+import { validate } from "../middleware/validate";
+import * as R from "../validation/resourceSchemas";
 
 const router = Router();
 
 router.get(
   "/",
   authenticateToken,
+  requireRead("kpi"),
   getKpi
 );
 router.post(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.kpi.create),
   createKpi
 );
 router.put(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam, body: R.kpi.update }),
   updateKpi
 );
 router.delete(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam }),
   deleteKpi
 );
 

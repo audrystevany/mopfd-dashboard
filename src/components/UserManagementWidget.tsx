@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { UserCheck, UserX, Trash2, KeyRound, ShieldCheck, Clock, MailCheck } from 'lucide-react';
+import { UserCheck, UserX, Trash2, KeyRound, ShieldCheck, Clock, MailCheck, FolderKanban, Unlock, X, SmartphoneNfc } from 'lucide-react';
 import { Card, CardTitle } from './Card';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Role } from '../types';
 import { useConfirm } from '../context/ConfirmContext';
+import { useAppContext } from '../store';
 
 // ============================================================================
 // Manajemen Pengguna - tempat admin menyetujui akun hasil pendaftaran mandiri
@@ -34,8 +35,14 @@ interface AppUser {
   isActive: boolean;
   emailVerified: boolean;
   lastLoginAt: string | null;
+  lockedUntil?: string | null;
+  totpEnabled?: boolean;
   createdAt: string;
+  projects?: string[];
 }
+
+// Peran yang wajib verifikasi 2 langkah (sama dengan lib/mfa.ts di backend).
+const ROLE_WAJIB_2FA = ['Super Admin', 'Admin', 'HR & Payroll Mgr'];
 
 const formatTanggal = (iso: string | null) => {
   if (!iso) return '-';
@@ -48,6 +55,9 @@ export function UserManagementWidget({ role }: { role: Role }) {
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [notif, setNotif] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
+  const { availableProjects } = useAppContext();
+  // Pengguna yang sedang diatur daftar proyeknya (khusus Project Manager).
+  const [aturProyek, setAturProyek] = useState<{ user: AppUser; pilihan: string[] } | null>(null);
 
   const flash = (text: string, type: 'ok' | 'err' = 'ok') => {
     setNotif({ text, type });
@@ -95,12 +105,53 @@ export function UserManagementWidget({ role }: { role: Role }) {
     patchUser(u.id, { role: roleBaru }, `Role ${u.name || u.email} diubah jadi ${roleLabel(roleBaru)}.`);
 
   const handleResetPw = (u: AppUser) => {
-    const pw = window.prompt(`Atur kata sandi baru untuk ${u.name || u.email} (minimal 6 karakter):`);
+    const pw = window.prompt(`Atur kata sandi baru untuk ${u.name || u.email} (minimal 8 karakter):`);
     if (!pw) return;
-    if (pw.length < 6) { flash('Kata sandi minimal 6 karakter.', 'err'); return; }
+    if (pw.length < 8) { flash('Kata sandi minimal 8 karakter.', 'err'); return; }
     api.post(`/api/users/${u.id}/reset-password`, { password: pw })
       .then(() => flash(`Kata sandi ${u.name || u.email} berhasil diatur ulang.`))
       .catch((err) => flash(`Gagal reset: ${err.message}`, 'err'));
+  };
+
+  // Project Manager hanya bisa melihat data proyek yang dicentang di sini
+  // (disaring di backend).
+  const simpanProyek = () => {
+    if (!aturProyek) return;
+    const { user, pilihan } = aturProyek;
+    api.put<{ projects: string[] }>(`/api/users/${user.id}/projects`, { projects: pilihan })
+      .then((r) => {
+        setUsers((prev) => prev.map((x) => (x.id === user.id ? { ...x, projects: r.projects } : x)));
+        flash(`Proyek ${user.name || user.email} disimpan (${r.projects.length}).`);
+        setAturProyek(null);
+      })
+      .catch((err) => flash(`Gagal menyimpan proyek: ${err.message}`, 'err'));
+  };
+
+  const handleBukaKunci = (u: AppUser) => {
+    api.put(`/api/users/${u.id}`, { unlock: true })
+      .then(() => {
+        setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, lockedUntil: null } : x)));
+        flash(`Kunci akun ${u.name || u.email} dibuka.`);
+      })
+      .catch((err) => flash(`Gagal membuka kunci: ${err.message}`, 'err'));
+  };
+
+  const handleReset2fa = async (u: AppUser) => {
+    if (!(await askConfirm(
+      `Reset verifikasi 2 langkah untuk ${u.name || u.email}?
+
+Pakai ini kalau HP-nya hilang DAN kode cadangannya juga hilang. Pastikan dulu orangnya benar (konfirmasi langsung / telepon).
+
+Semua sesi akun ini akan dikeluarkan.` +
+      (ROLE_WAJIB_2FA.includes(u.role) ? ' Karena perannya wajib 2FA, dia akan diminta memasang ulang saat masuk berikutnya.' : ''),
+      { title: 'Reset 2FA', confirmText: 'Ya, Reset', danger: true }
+    ))) return;
+    api.post(`/api/users/${u.id}/reset-mfa`, {})
+      .then(() => {
+        setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, totpEnabled: false } : x)));
+        flash(`2FA ${u.name || u.email} direset.`);
+      })
+      .catch((err) => flash(`Gagal reset 2FA: ${err.message}`, 'err'));
   };
 
   const handleHapus = async (u: AppUser) => {
@@ -130,6 +181,13 @@ export function UserManagementWidget({ role }: { role: Role }) {
         )}>
           {u.emailVerified ? 'Email terverifikasi' : 'Email belum diverifikasi'}
         </span>
+        <span className={cn(
+          "inline-block mt-1 ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase",
+          u.totpEnabled ? "bg-emerald-100 text-emerald-700"
+            : ROLE_WAJIB_2FA.includes(u.role) ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-500"
+        )} title={!u.totpEnabled && ROLE_WAJIB_2FA.includes(u.role) ? 'Akan diminta memasang Google Authenticator saat masuk berikutnya' : undefined}>
+          {u.totpEnabled ? '2FA aktif' : ROLE_WAJIB_2FA.includes(u.role) ? '2FA wajib, belum dipasang' : '2FA tidak aktif'}
+        </span>
       </td>
       <td className="py-3 px-4 font-mono text-slate-600">{u.employeeId || '-'}</td>
       <td className="py-3 px-4">
@@ -140,6 +198,22 @@ export function UserManagementWidget({ role }: { role: Role }) {
         >
           {ROLE_OPTIONS.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
         </select>
+        {u.role === 'Project Manager' && (
+          <button
+            onClick={() => setAturProyek({ user: u, pilihan: [...(u.projects || [])] })}
+            className={cn(
+              "mt-1 flex items-center gap-1 text-[10px] font-bold",
+              (u.projects || []).length ? "text-blue-600 hover:text-blue-800" : "text-amber-600 hover:text-amber-800"
+            )}
+            title="Atur proyek yang jadi tanggung jawab akun ini"
+          >
+            <FolderKanban className="w-3 h-3" />
+            {(u.projects || []).length ? `${u.projects!.length} proyek` : 'Belum ada proyek'}
+          </button>
+        )}
+        {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
+          <span className="mt-1 block text-[9px] font-bold text-rose-600 uppercase">Terkunci (salah sandi)</span>
+        )}
       </td>
       <td className="py-3 px-4 font-mono text-slate-500">{formatTanggal(u.createdAt)}</td>
       <td className="py-3 px-4 font-mono text-slate-500">{formatTanggal(u.lastLoginAt)}</td>
@@ -175,6 +249,24 @@ export function UserManagementWidget({ role }: { role: Role }) {
               title="Nonaktifkan akun"
             >
               <UserX className="w-3 h-3" /> Nonaktifkan
+            </button>
+          )}
+          {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
+            <button
+              onClick={() => handleBukaKunci(u)}
+              className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-600 rounded transition-colors border border-amber-200"
+              title="Buka kunci akun (terkunci karena salah kata sandi berulang)"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {u.totpEnabled && (
+            <button
+              onClick={() => handleReset2fa(u)}
+              className="p-1.5 bg-slate-50 hover:bg-amber-50 text-slate-500 hover:text-amber-600 rounded transition-colors border border-slate-200"
+              title="Reset verifikasi 2 langkah (HP & kode cadangan hilang)"
+            >
+              <SmartphoneNfc className="w-3.5 h-3.5" />
             </button>
           )}
           <button
@@ -287,6 +379,53 @@ export function UserManagementWidget({ role }: { role: Role }) {
           </div>
         )}
       </Card>
+      {/* ---------- MODAL ATUR PROYEK (Project Manager) ---------- */}
+      {aturProyek && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-90 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-xl max-h-[85vh] flex flex-col">
+            <div className="flex justify-between items-start gap-4 p-5 border-b border-slate-100">
+              <div>
+                <h3 className="font-bold text-sm text-slate-800">Proyek yang Dipegang</h3>
+                <span className="text-[10px] text-slate-400 block mt-0.5">
+                  {aturProyek.user.name || aturProyek.user.email} hanya bisa melihat data karyawan, absensi, SP & sanksi di proyek yang dicentang.
+                </span>
+              </div>
+              <button onClick={() => setAturProyek(null)} className="p-1.5 hover:bg-slate-100 text-slate-400 rounded-lg">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-1.5">
+              {[...new Set([...availableProjects, ...aturProyek.pilihan])].sort().map((proj) => {
+                const dipilih = aturProyek.pilihan.includes(proj);
+                return (
+                  <label key={proj} className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer px-2 py-1.5 rounded hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={dipilih}
+                      onChange={() =>
+                        setAturProyek((prev) => prev && {
+                          ...prev,
+                          pilihan: dipilih ? prev.pilihan.filter((x) => x !== proj) : [...prev.pilihan, proj],
+                        })
+                      }
+                    />
+                    {proj}
+                  </label>
+                );
+              })}
+              {availableProjects.length === 0 && aturProyek.pilihan.length === 0 && (
+                <p className="text-xs text-slate-400 text-center py-4">Belum ada daftar proyek. Tambahkan dulu di Kelola Role & Project.</p>
+              )}
+            </div>
+            <div className="p-4 border-t border-slate-100 flex justify-end gap-2">
+              <button onClick={() => setAturProyek(null)} className="px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-lg">Batal</button>
+              <button onClick={simpanProyek} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg">
+                Simpan ({aturProyek.pilihan.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

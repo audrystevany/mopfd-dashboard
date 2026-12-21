@@ -8,26 +8,32 @@ import {
 
 import {
   authenticateToken,
-  requireRole,
+  requireWrite,
 } from "../middleware/authMiddleware";
+import { requireRead } from "../lib/access";
+import { validate } from "../middleware/validate";
+import * as R from "../validation/resourceSchemas";
 
 const router = Router();
 
 router.get(
   "/",
   authenticateToken,
+  requireRead("reference-list"),
   getReferenceList
 );
 router.post(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.referenceList.create),
   createReferenceList
 );
 router.delete(
   "/:type/:value",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.referenceList.deleteParams }),
   deleteReferenceList
 );
 

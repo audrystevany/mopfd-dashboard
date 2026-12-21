@@ -12,12 +12,9 @@ export default defineConfig(() => {
       },
     },
     server: {
-      host: '0.0.0.0', // atau host: true
+      host: '127.0.0.1', // atau host: true
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
-
-      // Kalau mau izinkan akses dari IP
-      allowedHosts: true,
     },
   };
 });

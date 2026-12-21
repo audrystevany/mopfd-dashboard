@@ -9,33 +9,39 @@ import {
 
 import {
   authenticateToken,
-  requireRole,
+  requireWrite,
 } from "../middleware/authMiddleware";
+import { requireRead } from "../lib/access";
+import { validate } from "../middleware/validate";
+import * as R from "../validation/resourceSchemas";
 
 const router = Router();
 
 router.get(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireRead("quotation"),
   getQuotations
 );
 router.post(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.quotation.create),
   createQuotation
 );
 router.put(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam, body: R.quotation.update }),
   updateQuotation
 );
 router.delete(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam }),
   deleteQuotation
 );
 

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { setAccessToken } from "../lib/auth";
 
 // ============================================================================
 // Halaman Login - desain "ledger/arsip" (dua panel: panel gelap kiri + form
@@ -6,9 +7,9 @@ import React, { useState } from "react";
 // tampilannya persis sama kayak rancangan HTML aslinya dan nggak kebawa/
 // bentrok sama style dashboard.
 //
-// Setelah login sukses: token JWT disimpan di localStorage ('token'), data
-// user disimpan di 'authUser', lalu onLogin() dipanggil biar App nampilin
-// dashboard.
+// Setelah login sukses: access token disimpan DI MEMORI (src/lib/auth.ts),
+// sesi panjang dipegang cookie httpOnly dari server (8 jam, atau 30 hari
+// kalau "Ingat saya"), lalu onLogin() dipanggil biar App nampilin dashboard.
 // ============================================================================
 
 interface LoginProps {
@@ -174,9 +175,42 @@ const CSS = `
   color:var(--slate); text-transform:uppercase; text-align:left;
 }
 .lgn-back:hover{ color:var(--ink); }
+
+/* ----- Verifikasi 2 langkah ----- */
+.lgn-field input.lgn-code{
+  font-family:'IBM Plex Mono', monospace; font-size:20px; letter-spacing:0.3em; text-align:center;
+}
+.lgn-steps{ font-size:12.5px; color:var(--ink-soft); line-height:1.65; padding-left:18px; }
+.lgn-steps li{ margin-bottom:4px; }
+.lgn-qr{
+  display:flex; gap:18px; align-items:center;
+  border:1px solid var(--line); background:#fff; padding:12px; border-radius:var(--radius);
+}
+.lgn-qr img{ width:150px; height:150px; flex-shrink:0; image-rendering:pixelated; }
+.lgn-qr .lgn-secret-label{ font-size:11px; color:var(--slate); margin-bottom:6px; }
+.lgn-qr code{
+  font-family:'IBM Plex Mono', monospace; font-size:12px; color:var(--ink);
+  word-break:break-all; line-height:1.6; user-select:all;
+}
+.lgn-codes{
+  display:grid; grid-template-columns:1fr 1fr; gap:6px 18px;
+  border:1px dashed var(--brass); background:#fff; padding:14px 18px; border-radius:var(--radius);
+  font-family:'IBM Plex Mono', monospace; font-size:14px; color:var(--ink); user-select:all;
+}
+.lgn-warn{
+  background:#FBF4E8; border:1px solid #E7D3B0; color:#7A5320;
+  font-size:12px; padding:10px 12px; border-radius:var(--radius); line-height:1.55;
+}
+.lgn-row-actions{ display:flex; gap:10px; }
+.lgn-ghost{
+  flex:1; background:#fff; border:1px solid var(--line); color:var(--ink);
+  padding:9px 12px; font-size:12.5px; border-radius:var(--radius); cursor:pointer;
+  font-family:'IBM Plex Sans', system-ui, sans-serif;
+}
+.lgn-ghost:hover{ border-color:var(--brass); }
 `;
 
-type Mode = 'login' | 'signup' | 'forgot' | 'reset' | 'verify';
+type Mode = 'login' | 'signup' | 'forgot' | 'reset' | 'verify' | 'mfa' | 'mfaSetup' | 'codes';
 
 export default function Login({ onLogin }: LoginProps) {
   // Kalau URL-nya /reset-password?token=... langsung buka mode reset
@@ -235,15 +269,49 @@ export default function Login({ onLogin }: LoginProps) {
   const [okMsg, setOkMsg] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // Verifikasi 2 langkah
+  const [mfaToken, setMfaToken] = useState("");
+  const [code, setCode] = useState("");
+  const [pakaiCadangan, setPakaiCadangan] = useState(false);
+  const [setupInfo, setSetupInfo] = useState<{ qrDataUrl: string; secret: string } | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [sudahSimpan, setSudahSimpan] = useState(false);
+  const [userSetelahSetup, setUserSetelahSetup] = useState<any>(null);
+
   const resetPesan = () => { setServerError(""); setOkMsg(""); };
   const gantiMode = (m: Mode) => {
     setMode(m); setTouched(false); resetPesan();
     setPassword(""); setConfirmPw("");
+    setCode(""); setPakaiCadangan(false);
+    if (m === 'login') { setMfaToken(""); setSetupInfo(null); }
+  };
+
+  // Tiket langkah ke-2 kedaluwarsa / akun terkunci -> balik ke form login.
+  const ulangDariAwal = (pesan: string) => {
+    gantiMode('login');
+    setServerError(pesan);
+  };
+
+  const mulaiSetup = async (ticket: string) => {
+    const { ok, data } = await post('/api/auth/login/mfa-setup/start', { mfaToken: ticket });
+    if (!ok) { ulangDariAwal(data?.error || 'Gagal menyiapkan verifikasi 2 langkah.'); return; }
+    setSetupInfo(data);
+  };
+
+  const unduhKodeCadangan = () => {
+    const isi = `Kode cadangan verifikasi 2 langkah - IKAGI\n` +
+      `Akun: ${userSetelahSetup?.email || ''}\nDibuat: ${new Date().toLocaleString('id-ID')}\n\n` +
+      `Tiap kode hanya bisa dipakai SEKALI, untuk masuk saat HP tidak ada.\n\n${recoveryCodes.join('\n')}\n`;
+    const url = URL.createObjectURL(new Blob([isi], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'kode-cadangan-ikagi.txt'; a.click();
+    URL.revokeObjectURL(url);
   };
 
   const post = async (url: string, body: any) => {
     const res = await fetch(url, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
@@ -261,19 +329,63 @@ export default function Login({ onLogin }: LoginProps) {
       // ---------- LOGIN ----------
       if (mode === 'login') {
         if (!username.trim() || !password.trim()) return;
-        const { ok, data } = await post('/api/auth/login', { username: username.trim(), password });
+        const { ok, data } = await post('/api/auth/login', { username: username.trim(), password, remember });
         if (!ok) { setServerError(data?.error || 'Gagal masuk. Coba lagi.'); return; }
-        const store = remember ? window.localStorage : window.sessionStorage;
-        store.setItem('token', data.token);
-        store.setItem('authUser', JSON.stringify(data.user));
+        if (data.mfaRequired) {
+          setMfaToken(data.mfaToken); setPassword(""); setTouched(false); setMode('mfa');
+          return;
+        }
+        if (data.mfaSetupRequired) {
+          setMfaToken(data.mfaToken); setPassword(""); setTouched(false); setMode('mfaSetup');
+          await mulaiSetup(data.mfaToken);
+          return;
+        }
+        setAccessToken(data.token);
         onLogin?.(data.user);
+        return;
+      }
+
+      // ---------- LANGKAH 2: KODE AUTHENTICATOR / KODE CADANGAN ----------
+      if (mode === 'mfa') {
+        if (!code.trim()) return;
+        const { ok, data } = await post('/api/auth/login/mfa', { mfaToken, code: code.trim() });
+        if (!ok) {
+          if (data?.restart) { ulangDariAwal(data?.error || 'Silakan masuk ulang.'); return; }
+          setServerError(data?.error || 'Kode salah.'); setCode('');
+          return;
+        }
+        setAccessToken(data.token);
+        if (data.recoveryCodeUsed) {
+          window.alert(
+            `Anda masuk memakai kode cadangan. Sisa kode cadangan: ${data.recoveryCodesLeft}.` +
+            (data.recoveryCodesLeft <= 3 ? '\n\nSegera buat kode cadangan baru di Pengaturan Akun → Keamanan.' : '')
+          );
+        }
+        onLogin?.(data.user);
+        return;
+      }
+
+      // ---------- PASANG AUTHENTICATOR (wajib untuk peran tertentu) ----------
+      if (mode === 'mfaSetup') {
+        if (!code.trim()) return;
+        const { ok, data } = await post('/api/auth/login/mfa-setup/confirm', { mfaToken, code: code.trim() });
+        if (!ok) {
+          if (data?.restart) { ulangDariAwal(data?.error || 'Silakan masuk ulang.'); return; }
+          setServerError(data?.error || 'Kode salah.'); setCode('');
+          return;
+        }
+        setAccessToken(data.token);
+        setUserSetelahSetup(data.user);
+        setRecoveryCodes(data.recoveryCodes || []);
+        setSetupInfo(null); setMfaToken(""); setCode("");
+        setMode('codes');
         return;
       }
 
       // ---------- SIGNUP ----------
       if (mode === 'signup') {
         if (!name.trim() || !email.trim() || !password.trim()) return;
-        if (password.length < 6) { setServerError('Kata sandi minimal 6 karakter.'); return; }
+        if (password.length < 8) { setServerError('Kata sandi minimal 8 karakter.'); return; }
         if (password !== confirmPw) { setServerError('Konfirmasi kata sandi tidak cocok.'); return; }
         const { ok, data } = await post('/api/auth/signup', {
           name: name.trim(), email: email.trim(), password, employeeId: employeeId.trim() || undefined,
@@ -296,7 +408,7 @@ export default function Login({ onLogin }: LoginProps) {
       // ---------- RESET PASSWORD ----------
       if (mode === 'reset') {
         if (!password.trim()) return;
-        if (password.length < 6) { setServerError('Kata sandi minimal 6 karakter.'); return; }
+        if (password.length < 8) { setServerError('Kata sandi minimal 8 karakter.'); return; }
         if (password !== confirmPw) { setServerError('Konfirmasi kata sandi tidak cocok.'); return; }
         const { ok, data } = await post('/api/auth/reset-password', { token: tokenDariUrl, password });
         if (!ok) { setServerError(data?.error || 'Gagal mengatur ulang kata sandi.'); return; }
@@ -321,6 +433,11 @@ export default function Login({ onLogin }: LoginProps) {
     forgot: { eyebrow: 'Pemulihan Akses', h1: 'Lupa kata sandi', lede: 'Masukkan email terdaftar. Kami kirim link untuk mengatur ulang.', tombol: 'Kirim Link Reset' },
     reset:  { eyebrow: 'Pemulihan Akses', h1: 'Atur kata sandi baru', lede: 'Masukkan kata sandi baru untuk akun Anda.', tombol: 'Simpan Kata Sandi' },
     verify: { eyebrow: 'Verifikasi Email', h1: 'Memverifikasi email Anda', lede: 'Mohon tunggu sebentar...', tombol: '' },
+    mfa: pakaiCadangan
+      ? { eyebrow: 'Verifikasi 2 Langkah', h1: 'Masukkan kode cadangan', lede: 'Gunakan salah satu kode cadangan yang Anda simpan saat memasang authenticator. Tiap kode hanya berlaku sekali.', tombol: 'Verifikasi' }
+      : { eyebrow: 'Verifikasi 2 Langkah', h1: 'Masukkan kode verifikasi', lede: 'Buka aplikasi Google Authenticator di HP Anda, lalu masukkan 6 digit kode untuk IKAGI.', tombol: 'Verifikasi' },
+    mfaSetup: { eyebrow: 'Wajib untuk Peran Anda', h1: 'Pasang verifikasi 2 langkah', lede: 'Akun Anda punya akses ke data sensitif, jadi wajib memakai Google Authenticator sebelum masuk.', tombol: 'Aktifkan & Masuk' },
+    codes: { eyebrow: 'Verifikasi 2 Langkah Aktif', h1: 'Simpan kode cadangan', lede: 'Kalau HP hilang atau aplikasi terhapus, kode ini satu-satunya cara masuk tanpa bantuan Super Admin.', tombol: 'Lanjut ke Dashboard' },
   };
   const t = JUDUL[mode];
 
@@ -375,6 +492,11 @@ export default function Login({ onLogin }: LoginProps) {
                 &larr; Kembali ke halaman masuk
               </button>
             )}
+            {(mode === 'mfa' || mode === 'mfaSetup') && (
+              <button type="button" className="lgn-back" onClick={() => gantiMode('login')}>
+                &larr; Batal, masuk dengan akun lain
+              </button>
+            )}
 
             <div className="lgn-eyebrow">{t.eyebrow}</div>
             <h1>{t.h1}</h1>
@@ -393,10 +515,88 @@ export default function Login({ onLogin }: LoginProps) {
                   </button>
                 )}
               </div>
+            ) : mode === 'codes' ? (
+              <div className="lgn-form">
+                <div className="lgn-codes">
+                  {recoveryCodes.map((c) => <span key={c}>{c}</span>)}
+                </div>
+                <div className="lgn-row-actions">
+                  <button type="button" className="lgn-ghost" onClick={unduhKodeCadangan}>Unduh (.txt)</button>
+                  <button type="button" className="lgn-ghost"
+                    onClick={() => navigator.clipboard?.writeText(recoveryCodes.join('\n')).then(() => setOkMsg('Kode cadangan disalin.'))}>
+                    Salin
+                  </button>
+                </div>
+                {okMsg && <div className="lgn-ok">{okMsg}</div>}
+                <div className="lgn-warn">
+                  Simpan di tempat aman (pengelola kata sandi atau dicetak). Kode ini <b>tidak akan ditampilkan lagi</b>.
+                  Tiap kode hanya bisa dipakai sekali.
+                </div>
+                <label className="lgn-remember">
+                  <input type="checkbox" checked={sudahSimpan} onChange={(e) => setSudahSimpan(e.target.checked)} />
+                  Saya sudah menyimpan kode cadangan ini
+                </label>
+                <button type="button" className="lgn-submit" disabled={!sudahSimpan}
+                  onClick={() => { setRecoveryCodes([]); onLogin?.(userSetelahSetup); }}>
+                  {t.tombol}
+                </button>
+              </div>
             ) : (
             <form className="lgn-form" onSubmit={handleSubmit} noValidate>
               {serverError && <div className="lgn-server-error">{serverError}</div>}
               {okMsg && <div className="lgn-ok">{okMsg}</div>}
+
+              {/* ----- PASANG AUTHENTICATOR: langkah + QR ----- */}
+              {mode === 'mfaSetup' && (
+                <>
+                  <ol className="lgn-steps">
+                    <li>Pasang <b>Google Authenticator</b> dari Play Store / App Store.</li>
+                    <li>Di aplikasi, ketuk <b>+</b> lalu <b>Pindai kode QR</b>, arahkan ke gambar di bawah.</li>
+                    <li>Masukkan 6 digit kode yang muncul untuk <b>IKAGI</b>.</li>
+                  </ol>
+                  {setupInfo ? (
+                    <div className="lgn-qr">
+                      <img src={setupInfo.qrDataUrl} alt="Kode QR untuk Google Authenticator" />
+                      <div>
+                        <div className="lgn-secret-label">Tidak bisa memindai? Pilih "Masukkan kunci penyiapan" lalu ketik:</div>
+                        <code>{setupInfo.secret}</code>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="lgn-ok">Menyiapkan kode QR...</div>
+                  )}
+                </>
+              )}
+
+              {/* ----- KODE 6 DIGIT / KODE CADANGAN ----- */}
+              {(mode === 'mfa' || mode === 'mfaSetup') && (
+                <div className={`lgn-field${kosong(code) ? ' lgn-error' : ''}`}>
+                  <label htmlFor="lgn-code">{pakaiCadangan ? 'Kode Cadangan' : 'Kode 6 Digit'}</label>
+                  <div className="lgn-input-wrap">
+                    {pakaiCadangan ? (
+                      <input type="text" id="lgn-code" className="lgn-code" placeholder="xxxxx-xxxxx"
+                        autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus
+                        maxLength={20} value={code} disabled={loading}
+                        onChange={(e) => setCode(e.target.value)} />
+                    ) : (
+                      <input type="text" id="lgn-code" className="lgn-code" placeholder="000000"
+                        inputMode="numeric" autoComplete="one-time-code" autoFocus
+                        maxLength={7} value={code} disabled={loading}
+                        onChange={(e) => setCode(e.target.value.replace(/[^\d ]/g, ''))} />
+                    )}
+                  </div>
+                  <div className="lgn-error-msg">Kode wajib diisi.</div>
+                </div>
+              )}
+
+              {mode === 'mfa' && (
+                <div className="lgn-row-between">
+                  <button type="button" className="lgn-link-btn"
+                    onClick={() => { setPakaiCadangan((v) => !v); setCode(''); resetPesan(); setTouched(false); }}>
+                    {pakaiCadangan ? 'Pakai kode dari aplikasi' : 'HP tidak ada? Pakai kode cadangan'}
+                  </button>
+                </div>
+              )}
 
               {/* ----- LOGIN: ID/email ----- */}
               {mode === 'login' && (
@@ -448,11 +648,11 @@ export default function Login({ onLogin }: LoginProps) {
               )}
 
               {/* ----- Password (semua mode kecuali forgot) ----- */}
-              {mode !== 'forgot' && (
+              {(mode === 'login' || mode === 'signup' || mode === 'reset') && (
                 <div className={`lgn-field${kosong(password) ? ' lgn-error' : ''}`}>
                   <label htmlFor="lgn-password">
                     {mode === 'reset' ? 'Kata Sandi Baru' : 'Kata Sandi'}
-                    {mode !== 'login' && <span style={{ color: '#8A93A8', fontWeight: 400 }}> (min. 6 karakter)</span>}
+                    {mode !== 'login' && <span style={{ color: '#8A93A8', fontWeight: 400 }}> (min. 8 karakter)</span>}
                   </label>
                   <div className="lgn-input-wrap">
                     <input type={showPw ? 'text' : 'password'} id="lgn-password"

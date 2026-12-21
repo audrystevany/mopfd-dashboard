@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { setApiSocketId } from '../lib/api';
+import { getAccessToken, refreshAccessToken } from '../lib/auth';
 
 // ============================================================================
 // SocketContext - satu koneksi Socket.IO dipakai bareng seluruh app. Connect
@@ -29,7 +30,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     // Nempel ke origin yang sama (server Express + Socket.IO jalan di port
     // yang sama) - jadi nggak perlu hardcode URL, otomatis kebawa kemanapun
     // app-nya di-deploy.
+    // Server menolak koneksi realtime tanpa token login - token (di memori)
+    // dibaca ulang tiap (re)connect.
     const s = io({
+      auth: (cb) => cb({ token: getAccessToken() || '' }),
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
@@ -42,9 +46,27 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       // dipantulkan balik ke kita sendiri lewat socket (bikin remount/glitch).
       setApiSocketId(s.id ?? null);
     });
-    s.on('disconnect', () => {
+    // Ditolak saat handshake (token 15 menit sudah habis) atau diputus server
+    // (hak akses berubah): minta token baru lalu konek lagi. Socket.IO nggak
+    // reconnect otomatis untuk dua kasus ini.
+    let mencoba = false;
+    const sambungUlang = async () => {
+      if (mencoba) return;
+      mencoba = true;
+      try {
+        const r = await refreshAccessToken();
+        if (r) s.connect();
+      } finally {
+        mencoba = false;
+      }
+    };
+    s.on('connect_error', (err) => {
+      if (err?.message === 'unauthorized') sambungUlang();
+    });
+    s.on('disconnect', (reason) => {
       setConnected(false);
       setApiSocketId(null);
+      if (reason === 'io server disconnect') sambungUlang();
     });
     s.on('reconnect', () => {
       setConnected(true);

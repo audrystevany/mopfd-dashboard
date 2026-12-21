@@ -1,10 +1,16 @@
-import { Request, Response } from "express";
+import { Response } from "express";
 import { prisma } from "../lib/prisma";
 import { broadcastChange } from "../lib/socket";
+import { invalidateRbacCache } from "../lib/access";
+import { AuthenticatedRequest } from "../middleware/authMiddleware";
 
-export async function getRbacSettings(req: Request, res: Response) {
+// Matriks RBAC. Semua user login boleh BACA - tapi cuma baris perannya
+// sendiri (frontend butuh ini untuk menampilkan menu yang benar). Super Admin
+// dapat semua baris (untuk Konfigurator & "Lihat sebagai").
+export async function getRbacSettings(req: AuthenticatedRequest, res: Response) {
   try {
-    const data = await prisma.rbacSetting.findMany();
+    const role = req.user!.role;
+    const data = await prisma.rbacSetting.findMany(role === "Super Admin" ? undefined : { where: { role } });
     res.json(data);
   } catch (err) {
     console.error(err);
@@ -13,18 +19,16 @@ export async function getRbacSettings(req: Request, res: Response) {
 }
 
 // Upsert per role - dipanggil tiap Super Admin ngubah satu toggle.
-export async function upsertRbacSetting(req: Request, res: Response) {
+// Batas keras (HARD_DENY) tetap berlaku di backend walau dicentang di sini.
+export async function upsertRbacSetting(req: AuthenticatedRequest, res: Response) {
   try {
-    const { role, access } = req.body as { role?: string; access?: any };
-    if (!role || !access) {
-      res.status(400).json({ error: "role dan access wajib diisi." });
-      return;
-    }
+    const { role, access } = req.body as { role: string; access: Record<string, boolean> };
     const entry = await prisma.rbacSetting.upsert({
       where: { role },
       update: { access },
       create: { role, access },
     });
+    invalidateRbacCache();
     broadcastChange("rbac", "updated", entry, req);
     res.json(entry);
   } catch (err) {
@@ -34,9 +38,10 @@ export async function upsertRbacSetting(req: Request, res: Response) {
 }
 
 // Kembalikan ke bawaan: hapus semua override yang tersimpan.
-export async function resetRbacSettings(req: Request, res: Response) {
+export async function resetRbacSettings(req: AuthenticatedRequest, res: Response) {
   try {
     await prisma.rbacSetting.deleteMany({});
+    invalidateRbacCache();
     broadcastChange("rbac", "deleted", { all: true }, req);
     res.json({ success: true });
   } catch (err) {

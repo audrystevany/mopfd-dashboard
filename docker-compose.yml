@@ -1,0 +1,34 @@
+# ============================================================================
+# OPSIONAL - PostgreSQL 18 untuk DEVELOPMENT lewat Docker.
+# Setup utama project ini memakai PostgreSQL native (lihat docs/DATABASE.md);
+# file ini untuk yang lebih suka database development terisolasi di Docker.
+#
+# - Port HANYA di-bind ke 127.0.0.1 (cuma bisa diakses dari laptop ini, bukan
+#   dari jaringan/WiFi), dan pakai 5433 supaya tidak bentrok dengan
+#   PostgreSQL native di 5432.
+# - Password diambil dari variabel DEV_DB_PASSWORD (isi di .env), tidak ditulis
+#   di file ini.
+# - JANGAN dipakai untuk production.
+#
+# Pakai:
+#   docker compose up -d
+#   lalu di .env:
+#   DATABASE_URL="postgresql://mopfd_dev:<DEV_DB_PASSWORD>@localhost:5433/mopfd_dashboard_development"
+#   DIRECT_URL  = sama dengan DATABASE_URL
+# ============================================================================
+services:
+  db-dev:
+    image: postgres:18
+    container_name: mopfd-db-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mopfd_dev
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:?Isi DEV_DB_PASSWORD di file .env}
+      POSTGRES_DB: mopfd_dashboard_development
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - mopfd-db-dev:/var/lib/postgresql
+
+volumes:
+  mopfd-db-dev:

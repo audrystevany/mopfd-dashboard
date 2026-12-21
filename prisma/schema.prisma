@@ -9,41 +9,90 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  name         String?
+  id                String         @id @default(uuid())
+  email             String         @unique
+  name              String?
   // ID karyawan buat login (alternatif selain email), mis. "EMP-00214"
-  employeeId   String?  @unique
+  employeeId        String?        @unique
   // Password DISIMPAN SEBAGAI HASH (bcrypt), bukan teks asli - jadi kalau
   // database bocor, password aslinya tetap nggak kebaca.
-  passwordHash String?
-  role         String   @default("Manpower / Staff") // "Super Admin", "HR & Payroll Mgr", dll.
-  isActive     Boolean  @default(true)
+  passwordHash      String?
+  role              String         @default("Manpower / Staff") // "Super Admin", "HR & Payroll Mgr", dll.
+  isActive          Boolean        @default(true)
   // Email sudah diverifikasi lewat link yang dikirim saat pendaftaran?
   // Akun yang emailnya belum terverifikasi TIDAK bisa disetujui admin.
-  emailVerified Boolean @default(false)
-  lastLoginAt  DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  emailVerified     Boolean        @default(false)
+  lastLoginAt       DateTime?
+  // Penguncian sementara setelah beberapa kali salah password. Disimpan di
+  // database (bukan memori) supaya nggak ke-reset saat server restart.
+  failedLoginCount  Int            @default(0)
+  lockedUntil       DateTime?
+  // Naik setiap logout-semua / ganti password / dinonaktifkan / ganti role.
+  // Access token membawa angka ini - kalau beda dengan di DB, token ditolak
+  // walaupun belum kedaluwarsa.
+  tokenVersion      Int            @default(0)
+  // Verifikasi 2 langkah (Google Authenticator / TOTP). Rahasia disimpan
+  // TERENKRIPSI (AES-256-GCM, kunci TOTP_ENC_KEY di .env), bukan teks asli.
+  totpEnabled       Boolean        @default(false)
+  totpSecret        String?
+  totpPendingSecret String? // sementara, selama proses scan QR belum dikonfirmasi
+  totpLastStep      Int? // langkah waktu kode terakhir yang dipakai (cegah kode dipakai ulang)
+  recoveryCodes     RecoveryCode[]
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  refreshTokens RefreshToken[]
+  projects      UserProject[]
+}
+
+// Sesi login panjang. Yang disimpan cuma HASH token-nya - token asli hanya
+// ada di cookie httpOnly browser user. Dirotasi setiap dipakai.
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  rememberMe Boolean   @default(false)
+  expiresAt  DateTime // batas mutlak sesi (tidak ikut diperpanjang saat rotasi)
+  revokedAt  DateTime?
+  replacedAt DateTime? // diisi saat dirotasi (bukan dicabut karena logout)
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// Proyek yang jadi tanggung jawab seorang user (dipakai untuk Project
+// Manager): dia hanya bisa melihat data orang/proyek di daftar ini.
+// Diatur Super Admin di Manajemen Pengguna.
+model UserProject {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectName String
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, projectName])
+  @@index([projectName])
 }
 
 model Manpower {
-  id              String   @id @default(uuid())
-  employeeId      String   @unique
-  name            String
-  role            String
-  project         String
-  employeeType    String?  // 'Harian' | 'Bulanan'
-  status          String   @default("Hadir") // Hadir | Standby | Cuti | Dinas Luar | Sakit/Izin | Tidak Hadir
-  shift           String?  // 'Pagi' | 'Siang' | 'Pagi & Siang' - khusus karyawan Harian
-  overtimeHours   Int      @default(0)
-  dailyRate       Float    @default(0) // rate harian, khusus karyawan Harian
-  standbyRate     Float    @default(0) // rate standby harian, khusus karyawan Harian
-  basicSalary     Float    @default(0)
-  allowance       Float    @default(0) // tunjangan (Rp/bulan)
-  overtimeRate    Float    @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id            String   @id @default(uuid())
+  employeeId    String   @unique
+  name          String
+  role          String
+  project       String
+  employeeType  String? // 'Harian' | 'Bulanan'
+  status        String   @default("Hadir") // Hadir | Standby | Cuti | Dinas Luar | Sakit/Izin | Tidak Hadir
+  shift         String? // 'Pagi' | 'Siang' | 'Pagi & Siang' - khusus karyawan Harian
+  overtimeHours Int      @default(0)
+  dailyRate     Float    @default(0) // rate harian, khusus karyawan Harian
+  standbyRate   Float    @default(0) // rate standby harian, khusus karyawan Harian
+  basicSalary   Float    @default(0)
+  allowance     Float    @default(0) // tunjangan (Rp/bulan)
+  overtimeRate  Float    @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
 model Employee {
@@ -51,21 +100,21 @@ model Employee {
   employeeId            String   @unique // ID yang dipakai/ditampilkan di frontend, mis. "EMP-001"
   nik                   String   @unique
   fullName              String
-  birthDate             String   // disimpan sebagai string "YYYY-MM-DD", konsisten sama format di frontend
+  birthDate             String // disimpan sebagai string "YYYY-MM-DD", konsisten sama format di frontend
   phone                 String
   email                 String?
   address               String?
   emergencyContactPhone String?
   role                  String?
   project               String?
-  employeeType          String?  // 'Harian' | 'Bulanan' - nentuin sistem gaji yang dipakai
-  basicSalary           Float?   // gaji bulanan, khusus tipe Bulanan
+  employeeType          String? // 'Harian' | 'Bulanan' - nentuin sistem gaji yang dipakai
+  basicSalary           Float? // gaji bulanan, khusus tipe Bulanan
   // Master rate payroll KHUSUS Harian - satu-satunya sumber, diedit dari sini
   // aja (Detail Karyawan), dipakai buat semua perhitungan payroll.
-  dailyRate             Float?   // Gaji Harian (Full Day / Pagi & Siang)
-  standbyRate           Float?   // Rate Standby - terpisah dari Gaji Harian
-  overtimeRate          Float?   // Rate Overtime PER 0.5 JAM
-  allowance             Float?   // Allowance
+  dailyRate             Float? // Gaji Harian (Full Day / Pagi & Siang)
+  standbyRate           Float? // Rate Standby - terpisah dari Gaji Harian
+  overtimeRate          Float? // Rate Overtime PER 0.5 JAM
+  allowance             Float? // Allowance
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 }
@@ -74,29 +123,29 @@ model Employee {
 // kombinasi date+employeeId). Frontend nge-group ulang jadi { date, records[] }
 // per tanggal sendiri di sisi client.
 model AttendanceRecord {
-  id            String   @id @default(uuid())
-  date          String   // "YYYY-MM-DD"
-  employeeId    String   // merujuk ke Manpower.employeeId
-  name          String
-  role          String
-  project       String
-  employeeType  String?
-  status        String
-  shift         String?
-  overtimeHours Int      @default(0)
-  allowanceGiven Boolean @default(false) // Allowance diberikan di hari ini - khusus Harian
+  id             String   @id @default(uuid())
+  date           String // "YYYY-MM-DD"
+  employeeId     String // merujuk ke Manpower.employeeId
+  name           String
+  role           String
+  project        String
+  employeeType   String?
+  status         String
+  shift          String?
+  overtimeHours  Int      @default(0)
+  allowanceGiven Boolean  @default(false) // Allowance diberikan di hari ini - khusus Harian
   // Field rate di bawah ini LEGACY (sisa dari eksperimen rate per-hari) - sudah
   // TIDAK dipakai lagi buat perhitungan. Sumber rate sekarang cuma satu:
   // Employee.dailyRate / standbyRate / overtimeRate / allowance (Database
   // Karyawan), dipakai langsung tiap kali payroll dihitung.
-  dailyRate     Float?
-  standbyRate   Float?
-  overtimeRate  Float?
+  dailyRate      Float?
+  standbyRate    Float?
+  overtimeRate   Float?
   // Nama user (akun login) yang terakhir mengubah absensi ini - diisi server
   // dari token login, bukan dari body request.
-  updatedBy     String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  updatedBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@unique([date, employeeId, project])
 }
@@ -105,70 +154,70 @@ model AttendanceRecord {
 // yang berubah). Dicatat otomatis oleh server tiap kali absensi disimpan.
 model AttendanceLog {
   id         String   @id @default(uuid())
-  date       String   // "YYYY-MM-DD" - tanggal absensinya
+  date       String // "YYYY-MM-DD" - tanggal absensinya
   employeeId String
   name       String
   project    String
   // Ringkasan perubahan, mis. "Status: Tidak Hadir → Hadir; Shift: - → Pagi"
   changes    String
-  changedBy  String   // nama/email user yang mengubah
+  changedBy  String // nama/email user yang mengubah
   createdAt  DateTime @default(now())
 
   @@index([date, project])
 }
 
 model WarningLetter {
-  id            String   @id @default(uuid())
-  letterId      String   @unique // ID surat yang dipakai/ditampilkan di frontend, mis. "SP-042/HRD-OP/VI/2026"
-  employeeId    String   // merujuk ke Manpower.employeeId
-  employeeName  String
-  project       String
-  role          String
-  type          String   // 'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist'
-  dateIssued    String   // "YYYY-MM-DD"
-  reason        String
-  status        String   @default("Aktif") // 'Aktif' | 'Selesai' | 'Batal'
-  notes         String?
-  authorizedBy  String
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id           String   @id @default(uuid())
+  letterId     String   @unique // ID surat yang dipakai/ditampilkan di frontend, mis. "SP-042/HRD-OP/VI/2026"
+  employeeId   String // merujuk ke Manpower.employeeId
+  employeeName String
+  project      String
+  role         String
+  type         String // 'SP 1' | 'SP 2' | 'SP 3' | 'Blacklist'
+  dateIssued   String // "YYYY-MM-DD"
+  reason       String
+  status       String   @default("Aktif") // 'Aktif' | 'Selesai' | 'Batal'
+  notes        String?
+  authorizedBy String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model Invoice {
-  id          String   @id @default(uuid())
-  invoiceId   String   @unique // ID yang dipakai/ditampilkan di frontend, mis. "INV-1"
-  tanggal     String   // "YYYY-MM-DD"
-  kodeProject String
-  rekTujuan   String
-  fixCost     Float    @default(0)
-  varCost     Float    @default(0)
-  remark      String
-  status      String   @default("Draft") // 'Draft' | 'Submitted' | 'Approved' | 'Revision'
+  id                String   @id @default(uuid())
+  invoiceId         String   @unique // ID yang dipakai/ditampilkan di frontend, mis. "INV-1"
+  tanggal           String // "YYYY-MM-DD"
+  kodeProject       String
+  rekTujuan         String
+  fixCost           Float    @default(0)
+  varCost           Float    @default(0)
+  remark            String
+  status            String   @default("Draft") // 'Draft' | 'Submitted' | 'Approved' | 'Revision'
   // Terintegrasi dari payroll karyawan Harian - di-snapshot begitu invoice
   // dibuat/difinalisasi, nggak ikut berubah walau attendance/rate diedit lagi.
-  subtotalPayroll    Float?
-  managementFee      Float?
-  grandTotalInvoice  Float?
-  budget             Float?
-  realisasi          Float?
-  selisihBudget      Float?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  subtotalPayroll   Float?
+  managementFee     Float?
+  grandTotalInvoice Float?
+  budget            Float?
+  realisasi         Float?
+  selisihBudget     Float?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }
 
 model Paklaring {
   id             String   @id @default(uuid())
   suratId        String   @unique // ID surat yang ditampilkan di frontend (numerik, di-generate incremental)
-  nomorSurat     String   // nomor formal, mis. "001/SPK/VII/2026"
+  nomorSurat     String // nomor formal, mis. "001/SPK/VII/2026"
   nama           String
   nik            String
   jabatan        String
-  tanggal        String   // "YYYY-MM-DD" - tanggal surat dibuat/disimpan
+  tanggal        String // "YYYY-MM-DD" - tanggal surat dibuat/disimpan
   gelar          String   @default("Mr") // 'Mr' | 'Ms' | 'Mrs'
   namaPT         String
   kota           String
-  tanggalMulai   String   // "YYYY-MM-DD" - mulai kerja
-  tanggalSelesai String   // "YYYY-MM-DD" - selesai kerja
+  tanggalMulai   String // "YYYY-MM-DD" - mulai kerja
+  tanggalSelesai String // "YYYY-MM-DD" - selesai kerja
   namaTTD        String
   jabatanTTD     String
   createdAt      DateTime @default(now())
@@ -176,25 +225,25 @@ model Paklaring {
 }
 
 model FitToWorkEntry {
-  id          String   @id @default(uuid())
-  entryId     String   @unique // ID yang dipakai di frontend, mis. "FTW-MP-001-2026-08-02"
-  employeeId  String   // merujuk ke Manpower.employeeId
-  date        String   // "YYYY-MM-DD"
-  items       Json     // checklist kriteria: { key: boolean } - dinamis, jadi pakai Json
-  notes       String
-  checkedBy   String
-  isFit       Boolean
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(uuid())
+  entryId    String   @unique // ID yang dipakai di frontend, mis. "FTW-MP-001-2026-08-02"
+  employeeId String // merujuk ke Manpower.employeeId
+  date       String // "YYYY-MM-DD"
+  items      Json // checklist kriteria: { key: boolean } - dinamis, jadi pakai Json
+  notes      String
+  checkedBy  String
+  isFit      Boolean
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 }
 
 model RoleHistoryEntry {
   id         String   @id @default(uuid())
   entryId    String   @unique // ID yang dipakai di frontend
-  employeeId String   // merujuk ke Manpower.employeeId
+  employeeId String // merujuk ke Manpower.employeeId
   role       String
-  dateStart  String   // "YYYY-MM-DD"
-  dateEnd    String?  // null = masih aktif
+  dateStart  String // "YYYY-MM-DD"
+  dateEnd    String? // null = masih aktif
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -203,10 +252,10 @@ model RoleHistoryEntry {
 model ProjectPlacementEntry {
   id         String   @id @default(uuid())
   entryId    String   @unique // ID yang dipakai di frontend
-  employeeId String   // merujuk ke Manpower.employeeId
+  employeeId String // merujuk ke Manpower.employeeId
   project    String
-  dateStart  String   // "YYYY-MM-DD"
-  dateEnd    String?  // null = masih aktif
+  dateStart  String // "YYYY-MM-DD"
+  dateEnd    String? // null = masih aktif
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -215,7 +264,7 @@ model ProjectPlacementEntry {
 model SalaryHistoryEntry {
   id            String   @id @default(uuid())
   entryId       String   @unique // ID yang dipakai di frontend
-  employeeId    String   // merujuk ke Manpower.employeeId
+  employeeId    String // merujuk ke Manpower.employeeId
   amount        Float
   // Karyawan Bulanan juga punya Standby/Overtime/Allowance yang nominalnya
   // bisa beda-beda per periode - dulu cuma "amount" (gaji pokok) yang
@@ -234,12 +283,12 @@ model SalaryHistoryEntry {
   // Satu orang bisa punya >1 posisi di project yang sama, masing-masing
   // dengan gaji sendiri. NULL = tidak terikat posisi tertentu (baris lama).
   position      String?
-  effectiveFrom String   // "YYYY-MM-DD"
-  effectiveTo   String?  // null = masih aktif
+  effectiveFrom String // "YYYY-MM-DD"
+  effectiveTo   String? // null = masih aktif
   isActive      Boolean  @default(true)
   reason        String?
   changedBy     String
-  changedAt     String   // ISO datetime, dikirim dari frontend
+  changedAt     String // ISO datetime, dikirim dari frontend
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
@@ -249,20 +298,20 @@ model KpiData {
   kpiId     String   @unique // ID yang dipakai di frontend
   name      String
   score     Float
-  trend     String   // 'up' | 'down' | 'flat'
+  trend     String // 'up' | 'down' | 'flat'
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model InsuranceData {
-  id                   String   @id @default(uuid())
-  employeeId           String   @unique // merujuk ke Manpower.employeeId
-  employeeName         String
-  bpjsKetenagakerjaan  String   // 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif'
-  bpjsKesehatan        String   // 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif'
-  lastChecked          String   // "YYYY-MM-DD"
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  id                  String   @id @default(uuid())
+  employeeId          String   @unique // merujuk ke Manpower.employeeId
+  employeeName        String
+  bpjsKetenagakerjaan String // 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif'
+  bpjsKesehatan       String // 'Aktif' | 'Masa Tenggang' | 'Tidak Aktif'
+  lastChecked         String // "YYYY-MM-DD"
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 }
 
 model ProjectRecruitment {
@@ -272,9 +321,9 @@ model ProjectRecruitment {
   role          String
   target        Int
   fulfilled     Int      @default(0)
-  status        String   // 'Open' | 'Completed' | 'Delayed'
-  priority      String   // 'High' | 'Medium' | 'Low'
-  requestedDate String   // "YYYY-MM-DD"
+  status        String // 'Open' | 'Completed' | 'Delayed'
+  priority      String // 'High' | 'Medium' | 'Low'
+  requestedDate String // "YYYY-MM-DD"
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
@@ -282,7 +331,7 @@ model ProjectRecruitment {
 model RateHistoryEntry {
   id            String   @id @default(uuid())
   entryId       String   @unique
-  employeeId    String   // merujuk ke Employee.employeeId
+  employeeId    String // merujuk ke Employee.employeeId
   dailyRate     Float    @default(0)
   standbyRate   Float    @default(0)
   overtimeRate  Float    @default(0)
@@ -295,11 +344,11 @@ model RateHistoryEntry {
   // Satu orang bisa punya >1 posisi di project yang sama, masing-masing
   // dengan gaji sendiri. NULL = tidak terikat posisi tertentu (baris lama).
   position      String?
-  effectiveFrom String   // "YYYY-MM-DD"
-  effectiveTo   String?  // null = masih aktif
+  effectiveFrom String // "YYYY-MM-DD"
+  effectiveTo   String? // null = masih aktif
   isActive      Boolean  @default(true)
   changedBy     String
-  changedAt     String   // ISO datetime
+  changedAt     String // ISO datetime
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
@@ -313,9 +362,9 @@ model ProjectMeta {
   manager     String?
   divisi      String?
   status      String   @default("Belum Mulai") // 'Belum Mulai' | 'Sedang Berjalan' | 'Selesai'
-  dateStart   String?  // "YYYY-MM-DD" - tanggal mulai proyek
-  dateEnd     String?  // "YYYY-MM-DD" - tanggal selesai proyek
-  budget      Float?   // target budget proyek (Finance Project)
+  dateStart   String? // "YYYY-MM-DD" - tanggal mulai proyek
+  dateEnd     String? // "YYYY-MM-DD" - tanggal selesai proyek
+  budget      Float? // target budget proyek (Finance Project)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
@@ -325,7 +374,7 @@ model ProjectMeta {
 // isinya sama-sama cuma daftar string sederhana.
 model ReferenceList {
   id        String   @id @default(uuid())
-  type      String   // 'role' | 'project'
+  type      String // 'role' | 'project'
   value     String
   createdAt DateTime @default(now())
 
@@ -339,11 +388,11 @@ model ReferenceList {
 model Quotation {
   id             String   @id @default(uuid())
   quotationId    String   @unique // ID internal buat frontend
-  quotationNo    String   // nomor formal, mis. "CKL096k-QUO-268-B01004-R00"
+  quotationNo    String // nomor formal, mis. "CKL096k-QUO-268-B01004-R00"
   companyName    String
   companyAddress String
   projectName    String
-  tanggal        String   // "YYYY-MM-DD"
+  tanggal        String // "YYYY-MM-DD"
   attention      String?
   email          String?
   telephone      String?
@@ -351,7 +400,7 @@ model Quotation {
   validity       String   @default("30 Days")
   salesName      String?
   sectionATitle  String   @default("Mandays")
-  items          Json     // array: [{ description, qty, unit, unitPrice }]
+  items          Json // array: [{ description, qty, unit, unitPrice }]
   caraPembayaran String?
   jamKerja       String?
   jamLembur      String?
@@ -366,23 +415,23 @@ model Quotation {
 // Token buat reset password lewat email. Yang disimpan HASH-nya, bukan token
 // aslinya - jadi kalau database bocor, token di sini nggak bisa dipakai orang.
 model PasswordResetToken {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   userId    String
-  tokenHash String   @unique
+  tokenHash String    @unique
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 }
 
 // Token verifikasi email saat pendaftaran. Sama kayak token reset password,
 // yang disimpan cuma hash-nya.
 model EmailVerificationToken {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   userId    String
-  tokenHash String   @unique
+  tokenHash String    @unique
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 }
 
 // Matriks hak akses (RBAC) - satu baris per Role, isinya peta modul -> boleh
@@ -392,24 +441,24 @@ model EmailVerificationToken {
 model RbacSetting {
   id        String   @id @default(uuid())
   role      String   @unique
-  access    Json     // { "m1": true, "m2": false, ... }
+  access    Json // { "m1": true, "m2": false, ... }
   updatedAt DateTime @updatedAt
 }
 
 // Sertifikasi karyawan. Satu orang bisa punya BANYAK sertifikat, jadi tiap
 // sertifikat = satu baris sendiri (bukan satu baris per orang).
 model Certification {
-  id           String   @id @default(uuid())
-  certId       String   @unique
-  employeeId   String   // merujuk ke Employee/Manpower employeeId
-  employeeName String
-  jenis        String   // mis. "K3 Umum", "Rigger", "Confined Space"
+  id              String   @id @default(uuid())
+  certId          String   @unique
+  employeeId      String // merujuk ke Employee/Manpower employeeId
+  employeeName    String
+  jenis           String // mis. "K3 Umum", "Rigger", "Confined Space"
   nomorSertifikat String?
-  tanggalTerbit   String?  // "YYYY-MM-DD"
-  masaBerlaku     String   // "YYYY-MM-DD" - tanggal kedaluwarsa
-  catatan      String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  tanggalTerbit   String? // "YYYY-MM-DD"
+  masaBerlaku     String // "YYYY-MM-DD" - tanggal kedaluwarsa
+  catatan         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 
 // Sanksi manpower (Pusat Operasional -> Sanksi). Satu baris = satu orang
@@ -419,17 +468,17 @@ model Certification {
 model Sanction {
   id            String   @id @default(uuid())
   sanctionId    String   @unique // ID yang dipakai di frontend
-  employeeId    String?  // EMP-xxx kalau orangnya ada di Database Karyawan
+  employeeId    String? // EMP-xxx kalau orangnya ada di Database Karyawan
   name          String
   nik           String?
   project       String
   position      String?
-  date          String   // "YYYY-MM-DD" - tanggal sanksi
-  category      String   // Findings Category: General Work / WAH / Criminal / ...
-  chronology    String   // Kronologi
-  adminSanction String   // Sanksi Administratif: Teguran Tertulis / SP1 / SP2 / SP3 / PHK / Blacklist / ...
-  fine          Float?   // Sanksi Denda (Rp)
-  division      String?  // EPC / Service / ...
+  date          String // "YYYY-MM-DD" - tanggal sanksi
+  category      String // Findings Category: General Work / WAH / Criminal / ...
+  chronology    String // Kronologi
+  adminSanction String // Sanksi Administratif: Teguran Tertulis / SP1 / SP2 / SP3 / PHK / Blacklist / ...
+  fine          Float? // Sanksi Denda (Rp)
+  division      String? // EPC / Service / ...
   status        String   @default("Aktif") // 'Aktif' | 'Selesai' | 'Batal'
   createdBy     String?
   createdAt     DateTime @default(now())
@@ -443,9 +492,22 @@ model Sanction {
 // ringan - foto baru diambil pas mau ditampilkan.
 model SanctionAttachment {
   id         String   @id @default(uuid())
-  sanctionId String   // merujuk ke Sanction.sanctionId
+  sanctionId String // merujuk ke Sanction.sanctionId
   dataUrl    String
   createdAt  DateTime @default(now())
 
   @@index([sanctionId])
+}
+
+// Kode cadangan 2FA (sekali pakai) - dipakai kalau HP hilang. Yang disimpan
+// cuma hash-nya.
+model RecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }

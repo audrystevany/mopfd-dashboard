@@ -5,42 +5,60 @@ import {
   createSanction,
   updateSanction,
   deleteSanction,
+  bulkCreateSanctions,
 } from "../controllers/sanctionController";
 
 
 import {
   authenticateToken,
-  requireRole,
+  requireWrite,
 } from "../middleware/authMiddleware";
+import { requireRead } from "../lib/access";
+import { validate } from "../middleware/validate";
+import * as R from "../validation/resourceSchemas";
 
 const router = Router();
+
+router.post(
+  "/bulk",
+  authenticateToken,
+  requireWrite,
+  validate(R.bulkRows),
+  bulkCreateSanctions
+);
 
 router.get(
   "/",
   authenticateToken,
+  requireRead("sanction"),
   getSanctions
 );
 router.get(
   "/:id/attachments",
   authenticateToken,
+  requireRead("sanction"),
+  validate({ params: R.idParam }),
   getSanctionAttachments
 );
 router.post(
   "/",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate(R.sanction.create),
   createSanction
 );
 router.put(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam, body: R.sanction.update }),
   updateSanction
 );
 router.delete(
   "/:id",
   authenticateToken,
-  requireRole(["Super Admin", "Admin"]),
+  requireWrite,
+  validate({ params: R.idParam }),
   deleteSanction
 );
 

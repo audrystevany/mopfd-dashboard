@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Edit2, Trash2, X, ImagePlus, ChevronLeft, ChevronRight, Gavel } from 'lucide-react';
+import { Plus, Search, Edit2, Trash2, X, ImagePlus, ChevronLeft, ChevronRight, Gavel, FileSpreadsheet } from 'lucide-react';
 import { Card, CardTitle } from './Card';
 import { CurrencyInput } from './CurrencyInput';
 import { useAppContext } from '../store';
@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { cn } from '../lib/utils';
 import { useConfirm } from '../context/ConfirmContext';
 import { useToast } from '../context/ToastContext';
+import { SanctionImport } from './SanctionImport';
 import { Role, Sanction } from '../types';
 import {
   ADMIN_SANCTION_OPTIONS, CATEGORY_OPTIONS, DIVISION_OPTIONS,
@@ -126,6 +127,7 @@ export function SanctionWidget({ role }: { role: Role }) {
   }, [filtered.map((s) => cacheKey(s)).join(',')]);
 
   const [viewer, setViewer] = useState<{ images: string[]; index: number } | null>(null);
+  const [showImport, setShowImport] = useState(false);
 
   // ---- Form tambah/edit ----
   const [showForm, setShowForm] = useState(false);
@@ -294,13 +296,19 @@ export function SanctionWidget({ role }: { role: Role }) {
           <CardTitle className="mb-0 flex items-center gap-2"><Gavel className="w-4 h-4 text-rose-600" /> Sanksi Manpower</CardTitle>
           <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Diurutkan dari tanggal sanksi terbaru</span>
         </div>
-        <button
-          onClick={openAdd}
-          className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" /> Tambah Sanksi
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setShowImport(true)} className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0">
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" /> Import Excel
+          </button>
+          <button
+            onClick={openAdd}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" /> Tambah Sanksi
+          </button>
+        </div>
       </div>
+      {showImport && <SanctionImport onClose={() => setShowImport(false)} />}
 
       {/* Filter: periode, pencarian, divisi, jenis sanksi, status */}
       <div className="flex flex-wrap items-center gap-2 mb-3">

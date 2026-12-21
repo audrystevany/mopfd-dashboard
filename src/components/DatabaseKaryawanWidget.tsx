@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Plus, Search, Edit2, Trash2, X, Eye, ShieldAlert, HeartPulse } from "lucide-react";
+import { Plus, Search, Edit2, Trash2, X, Eye, ShieldAlert, HeartPulse, FileSpreadsheet } from "lucide-react";
 import { Card, CardTitle } from "./Card";
 import { useAppContext } from "../store";
 import { cn } from "../lib/utils";
@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { Role, Employee, Manpower, WarningLetter, ProjectPlacementEntry, RoleHistoryEntry, FitToWorkEntry } from "../types";
 import { FIT_TO_WORK_ITEM_LABELS } from "./FittoWorkWidget";
 import { useConfirm } from '../context/ConfirmContext';
+import { EmployeeImport } from './EmployeeImport';
 import { buildWorkStats, EMPTY_WORK_STATS } from '../lib/workStats';
 import { getDisciplineSummary, levelBadgeClass, levelRowClass, formatSanctionDate, formatRp, normalizeLevel } from '../lib/sanction';
 
@@ -33,6 +34,7 @@ export default function DatabaseKaryawanWidget({
   const [sortBy, setSortBy] = useState<'default' | 'project' | 'hariKerja'>('default');
   // Karyawan yang lagi dibuka popup "Status Disiplin"-nya (alasan sanksi dll)
   const [disciplineTarget, setDisciplineTarget] = useState<Employee | null>(null);
+  const [showImport, setShowImport] = useState(false);
   const [showForm, setShowForm] = useState(false);
   // null = mode Tambah (bikin baru), diisi id = mode Edit (ubah yang udah ada)
   const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
@@ -338,14 +340,20 @@ export default function DatabaseKaryawanWidget({
           <CardTitle className="mb-0">Database Karyawan</CardTitle>
           <span className="text-[10px] text-slate-400 font-mono uppercase mt-0.5 block">Master Data Terpusat</span>
         </div>
-        <button
-          onClick={() => { setEditingEmployeeId(null); resetForm(); setShowForm(true); }}
-          className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Tambah Karyawan
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setShowImport(true)} className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0">
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" /> Import Excel
+          </button>
+          <button
+            onClick={() => { setEditingEmployeeId(null); resetForm(); setShowForm(true); }}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Tambah Karyawan
+          </button>
+        </div>
       </div>
+      {showImport && <EmployeeImport onClose={() => setShowImport(false)} />}
 
       <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-4">
         <div className="relative w-full sm:max-w-xs">

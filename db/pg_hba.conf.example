@@ -1,0 +1,40 @@
+# ============================================================================
+# Contoh pg_hba.conf untuk server PRODUCTION MOPFD Dashboard.
+#
+# HANYA menerima koneksi dari server itu sendiri (127.0.0.1 / ::1). Aplikasi,
+# migrasi, dan backup semuanya berjalan di server yang sama, jadi tidak perlu
+# ada koneksi dari luar sama sekali.
+#
+# Lokasi file:
+#   Windows: C:\Program Files\PostgreSQL\18\data\pg_hba.conf
+#   Linux  : /etc/postgresql/18/main/pg_hba.conf
+#
+# Wajib juga di postgresql.conf (folder yang sama):
+#   listen_addresses = 'localhost'
+#   password_encryption = scram-sha-256
+#
+# JANGAN PERNAH menambahkan:
+#   - baris dengan 0.0.0.0/0 atau ::/0 (= semua alamat internet)
+#   - metode "trust" (= masuk tanpa password)
+#
+# Setelah mengubah, restart PostgreSQL:
+#   Windows (PowerShell Admin): Restart-Service postgresql-x64-18
+#   Linux                     : sudo systemctl restart postgresql
+# ============================================================================
+
+# TYPE  DATABASE          USER             ADDRESS          METHOD
+
+# Admin database (superuser) - hanya dari server ini.
+local   all               postgres                          scram-sha-256
+host    all               postgres         127.0.0.1/32     scram-sha-256
+host    all               postgres         ::1/128          scram-sha-256
+
+# Aplikasi, migrasi, dan backup - hanya ke database aplikasi, hanya dari server ini.
+host    mopfd_dashboard   mopfd_app        127.0.0.1/32     scram-sha-256
+host    mopfd_dashboard   mopfd_app        ::1/128          scram-sha-256
+host    mopfd_dashboard   mopfd_migrator   127.0.0.1/32     scram-sha-256
+host    mopfd_dashboard   mopfd_migrator   ::1/128          scram-sha-256
+host    mopfd_dashboard   mopfd_backup     127.0.0.1/32     scram-sha-256
+host    mopfd_dashboard   mopfd_backup     ::1/128          scram-sha-256
+
+# Tidak ada baris lain = semua koneksi lain DITOLAK.

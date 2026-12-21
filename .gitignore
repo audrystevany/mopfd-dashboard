@@ -6,5 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+!.env.migrate.example
+
+# Log PM2 & hasil backup database - jangan pernah masuk Git
+logs/
+*.dump
+*.backup
 
 /src/generated/prisma

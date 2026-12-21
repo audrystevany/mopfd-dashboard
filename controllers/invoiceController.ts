@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { sendScoped, type ScopedRequest } from "../lib/access";
 import { broadcastChange } from "../lib/socket";
 
 
@@ -16,21 +17,20 @@ function saring(body: any) {
   return bersih;
 }
 
-export async function getInvoices(req: Request, res: Response) {
+export async function getInvoices(req: ScopedRequest, res: Response) {
   try {
     const data = await prisma.invoice.findMany();
-    res.json(data);
+    sendScoped(req, res, "invoice", data);
   } catch (err) {
     console.error(err);
-    res.status(500).json({
-      error: "Database error",
-    });
+    res.status(500).json({ error: "Database error" });
   }
 }
 
 export async function createInvoice(req: Request, res: Response) {
   try {
-    const data = req.body;
+    // Cuma field di FIELD_DIIZINKAN yang disimpan - sisa isi body diabaikan.
+    const data = saring(req.body);
 
     const invoice = await prisma.invoice.create({
       data,

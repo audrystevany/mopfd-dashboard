@@ -1,3 +1,5 @@
+import { getAccessToken, refreshAccessToken } from './auth';
+
 // ============================================================================
 // Helper fetch yang BENERAN ngecek response.ok sebelum dianggap berhasil.
 // `fetch()` bawaan browser cuma reject kalau request gagal TOTAL (mati koneksi,
@@ -19,29 +21,32 @@ export function setApiSocketId(id: string | null) {
   currentSocketId = id;
 }
 
-// Token login diambil dari tempat penyimpanan browser. Dipasang di SETIAP
-// permintaan sebagai header Authorization, karena backend sekarang menolak
-// permintaan tanpa token (401) - ini yang jadi sumber kebenaran hak akses,
-// bukan lagi role yang dikirim dari sisi client.
-function getToken(): string | null {
-  return window.localStorage.getItem('token') || window.sessionStorage.getItem('token');
-}
-
+// Access token diambil dari memori (lib/auth.ts) dan dipasang di SETIAP
+// permintaan sebagai header Authorization. Kalau server menjawab 401 (token
+// 15 menit sudah habis), token baru diminta sekali lewat refresh token
+// (cookie httpOnly) lalu permintaannya diulang.
 function withSocketHeader(headers: Record<string, string> = {}): Record<string, string> {
   const hasil: Record<string, string> = { ...headers };
-  const token = getToken();
+  const token = getAccessToken();
   if (token) hasil['Authorization'] = `Bearer ${token}`;
   if (currentSocketId) hasil['X-Socket-Id'] = currentSocketId;
   return hasil;
 }
 
-async function request<T = any>(url: string, options?: RequestInit): Promise<T> {
-  // Header Authorization ditambahkan di sini supaya SEMUA metode (termasuk GET)
-  // ikut membawa token - bukan cuma POST/PUT/DELETE.
-  const res = await fetch(url, {
+async function send(url: string, options?: RequestInit): Promise<Response> {
+  return fetch(url, {
     ...options,
+    credentials: 'same-origin',
     headers: withSocketHeader((options?.headers as Record<string, string>) || {}),
   });
+}
+
+async function request<T = any>(url: string, options?: RequestInit): Promise<T> {
+  let res = await send(url, options);
+  if (res.status === 401) {
+    const ok = await refreshAccessToken();
+    if (ok) res = await send(url, options);
+  }
   if (!res.ok) {
     let detail = '';
     try {
@@ -62,14 +67,14 @@ export const api = {
   post: <T = any>(url: string, body: any) =>
     request<T>(url, {
       method: 'POST',
-      headers: withSocketHeader({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
   put: <T = any>(url: string, body: any) =>
     request<T>(url, {
       method: 'PUT',
-      headers: withSocketHeader({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-  delete: <T = any>(url: string) => request<T>(url, { method: 'DELETE', headers: withSocketHeader() }),
+  delete: <T = any>(url: string) => request<T>(url, { method: 'DELETE' }),
 };

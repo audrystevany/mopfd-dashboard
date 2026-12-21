@@ -1,17 +1,15 @@
 import { Router } from "express";
 import { getRbacSettings, upsertRbacSetting, resetRbacSettings } from "../controllers/rbacController";
 import { authenticateToken, requireSuperAdmin } from "../middleware/authMiddleware";
+import { validate } from "../middleware/validate";
+import { rbacUpsertSchema } from "../validation/userSchemas";
 
 const router = Router();
 
-// ============================================================================
-// MATRIKS HAK AKSES (RBAC) - HANYA Super Admin.
-// requireSuperAdmin dipakai (bukan requireRole) karena TIDAK boleh ada
-// pengecualian implisit apa pun di sini. Peran lain - termasuk HR & Payroll
-// Mgr - ditolak 403 meskipun memanggil endpoint langsung lewat Postman/curl.
-// ============================================================================
-router.get("/", authenticateToken, requireSuperAdmin, getRbacSettings);
-router.post("/", authenticateToken, requireSuperAdmin, upsertRbacSetting);
+// BACA: semua user login (controller hanya mengirim baris peran sendiri,
+// kecuali Super Admin). UBAH/RESET: hanya Super Admin.
+router.get("/", authenticateToken, getRbacSettings);
+router.post("/", authenticateToken, requireSuperAdmin, validate(rbacUpsertSchema), upsertRbacSetting);
 router.delete("/", authenticateToken, requireSuperAdmin, resetRbacSettings);
 
 export default router;

@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { scopeOf, scopedWhere, sendScoped, type ScopedRequest } from "../lib/access";
 import { broadcastChange } from "../lib/socket";
 
 
@@ -16,10 +17,16 @@ function saring(body: any) {
   return bersih;
 }
 
-export async function getCertifications(req: Request, res: Response) {
+export async function getCertifications(req: ScopedRequest, res: Response) {
   try {
-    const data = await prisma.certification.findMany();
-    res.json(data);
+    // Disaring sesuai cakupan peran (lib/access.ts): PM = proyeknya, Staff = dirinya.
+    const where = scopedWhere(scopeOf(req), { person: 'employeeId' });
+    if (!where) {
+      res.json([]);
+      return;
+    }
+    const data = await prisma.certification.findMany({ where });
+    sendScoped(req, res, "certification", data);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Database error" });

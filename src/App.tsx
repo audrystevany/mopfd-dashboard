@@ -38,14 +38,8 @@ import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import Login from './pages/login';
 import { ProfileSettingsModal, AuthUser } from './components/ProfileSettingsModal';
 import { useConfirm, ConfirmProvider } from './context/ConfirmContext';
-
-const ROLES: Role[] = [
-  'Super Admin', 
-  'Admin', 
-  'HR & Payroll Mgr', 
-  'Project Manager', 
-  'Manpower / Staff'
-];
+import { ROLES, DEFAULT_MODULE_ACCESS, effectiveAccess } from './lib/rbacMatrix';
+import { refreshAccessToken, onSessionExpired, logout as logoutSession } from './lib/auth';
 
 interface WorkspaceItem {
   id: 'overview' | 'operations' | 'finance' | 'governance' | 'export';
@@ -82,40 +76,14 @@ const RBAC_MENU_ITEMS = [
   { id: 'm10', name: 'RBAC Configurator', category: 'Organization' }
 ];
 
-const DEFAULT_MODULE_ACCESS: Record<Role, Record<string, boolean>> = {
-  // Super Admin: akses penuh, termasuk m10 (Konfigurator RBAC & Manajemen Pengguna)
-  'Super Admin': {
-    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true,
-    m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: true, m12: true, m13: true
-  },
-  // Admin: boleh lihat & ubah SEMUA data operasional, TAPI m10 dimatikan -
-  // tidak bisa menyentuh RBAC maupun menyetujui/memverifikasi akun.
-  'Admin': {
-    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true,
-    m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: false, m12: true, m13: true
-  },
-  // Peran di bawah ini BACA-SAJA. Modul mana yang boleh mereka lihat diatur
-  // sendiri oleh Super Admin lewat Konfigurator RBAC - nilai di bawah cuma
-  // titik awal yang wajar, bukan patokan mati.
-  'HR & Payroll Mgr': {
-    all: true, m1: true, m16: true, m11: true, m14: true, m15: true, m2: true, m3: true,
-    m4: true, m5: true, m6: true, m7: true, m8: true, m9: true, m10: false, m12: true, m13: true
-  },
-  'Project Manager': {
-    all: true, m1: true, m16: false, m11: true, m14: true, m15: false, m2: true, m3: false,
-    m4: true, m5: false, m6: false, m7: false, m8: true, m9: true, m10: false, m12: true, m13: false
-  },
-  'Manpower / Staff': {
-    all: true, m1: true, m16: false, m11: false, m14: true, m15: false, m2: true, m3: false,
-    m4: true, m5: false, m6: true, m7: false, m8: false, m9: false, m10: false, m12: true, m13: false
-  }
-};
-
 function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAuthUser: (u: AuthUser) => void }) {
   // Role AKTIF = role akun yang login. Super Admin boleh "Lihat sebagai" role
-  // lain buat nguji tampilan; role lain nggak punya pilihan itu sama sekali.
+  // lain buat nguji tampilan - TAPI HANYA di development (npm run dev).
+  // import.meta.env.DEV diganti Vite jadi `false` saat `npm run build`, jadi di
+  // production dropdown-nya ikut terbuang dari bundle dan Super Admin selalu
+  // tampil sebagai Super Admin. Role lain nggak punya pilihan itu sama sekali.
   const roleAsli = (authUser?.role as Role) || 'Manpower / Staff';
-  const bolehGantiRole = roleAsli === 'Super Admin';
+  const bolehGantiRole = import.meta.env.DEV && roleAsli === 'Super Admin';
   const [role, setRole] = useState<Role>(roleAsli);
   const [showProfil, setShowProfil] = useState(false);
 
@@ -267,8 +235,10 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
     showToast(text, type);
   };
 
+  // Sama persis dengan aturan backend (src/lib/rbacMatrix.ts): matriks
+  // tersimpan + batas keras yang nggak bisa dibuka lewat Konfigurator.
   const hasAccess = (moduleId: string) => {
-    return rbacSettings[role]?.[moduleId] ?? false;
+    return effectiveAccess(role, rbacSettings[role])[moduleId] ?? false;
   };
 
   // Ambil matriks RBAC tersimpan dari server pas app dibuka. Ini yang bikin
@@ -541,10 +511,7 @@ function AppInner({ authUser, setAuthUser }: { authUser: AuthUser | null; setAut
             <button
               onClick={async () => {
                 if (!(await askConfirm('Apakah kamu yakin mau keluar dari sistem?', { title: 'Keluar', confirmText: 'Ya, Keluar' }))) return;
-                window.localStorage.removeItem('token');
-                window.localStorage.removeItem('authUser');
-                window.sessionStorage.removeItem('token');
-                window.sessionStorage.removeItem('authUser');
+                await logoutSession();
                 window.location.reload();
               }}
               className="w-full flex items-center justify-center gap-1.5 px-3 py-2 mt-1 bg-slate-900/60 hover:bg-rose-950/60 border border-slate-800/40 hover:border-rose-900/50 text-slate-400 hover:text-rose-300 text-[11px] font-bold rounded-xl transition-colors"
@@ -1339,30 +1306,29 @@ function AuthGate() {
   // sidebar/banner, dan jadi sumber data di modal Pengaturan Akun.
   const [authUser, setAuthUser] = React.useState<AuthUser | null>(null);
 
-  const readToken = () => window.localStorage.getItem('token') || window.sessionStorage.getItem('token');
-
   React.useEffect(() => {
-    const token = readToken();
-    if (!token) {
+    // Sesi dicek lewat refresh token (cookie httpOnly) - kalau masih berlaku,
+    // server memberi access token baru + data akun.
+    let batal = false;
+    refreshAccessToken({ silent: true }).then((r) => {
+      if (batal) return;
+      if (r?.user) {
+        setAuthUser(r.user as AuthUser);
+        setStatus('in');
+      } else {
+        setStatus('out');
+      }
+    });
+    // Sesi habis di tengah jalan (dicabut admin, ganti password di perangkat
+    // lain, lewat 8 jam) -> balik ke halaman login.
+    const lepas = onSessionExpired(() => {
+      setAuthUser(null);
       setStatus('out');
-      return;
-    }
-    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then(async (res) => {
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}));
-          if (data?.user) setAuthUser(data.user);
-          setStatus('in');
-        } else {
-          // Token nggak valid lagi - bersihin biar nggak nyangkut
-          window.localStorage.removeItem('token');
-          window.localStorage.removeItem('authUser');
-          window.sessionStorage.removeItem('token');
-          window.sessionStorage.removeItem('authUser');
-          setStatus('out');
-        }
-      })
-      .catch(() => setStatus('out'));
+    });
+    return () => {
+      batal = true;
+      lepas();
+    };
   }, []);
 
   if (status === 'checking') {

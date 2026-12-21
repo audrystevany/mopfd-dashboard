@@ -1,17 +1,22 @@
 import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import { scopeOf, scopedWhere, sendScoped, type ScopedRequest } from "../lib/access";
 import { broadcastChange } from "../lib/socket";
 import { AuthenticatedRequest } from "../middleware/authMiddleware";
 
-export async function getAttendance(req: Request, res: Response) {
+export async function getAttendance(req: ScopedRequest, res: Response) {
   try {
-    const data = await prisma.attendanceRecord.findMany();
-    res.json(data);
+    // Disaring sesuai cakupan peran (lib/access.ts): PM = proyeknya, Staff = dirinya.
+    const where = scopedWhere(scopeOf(req), { person: 'employeeId', project: 'project' });
+    if (!where) {
+      res.json([]);
+      return;
+    }
+    const data = await prisma.attendanceRecord.findMany({ where });
+    sendScoped(req, res, "attendance", data);
   } catch (err) {
     console.error(err);
-    res.status(500).json({
-      error: "Database error",
-    });
+    res.status(500).json({ error: "Database error" });
   }
 }
 
@@ -105,11 +110,16 @@ export async function bulkUpsertAttendance(req: AuthenticatedRequest, res: Respo
 }
 
 // Riwayat perubahan absensi satu tanggal + project, terbaru duluan.
-export async function getAttendanceLogs(req: Request, res: Response) {
+export async function getAttendanceLogs(req: ScopedRequest, res: Response) {
   try {
     const { date, project } = req.query as { date?: string; project?: string };
+    const scope = scopedWhere(scopeOf(req), { person: 'employeeId', project: 'project' });
+    if (!scope) {
+      res.json([]);
+      return;
+    }
     const data = await prisma.attendanceLog.findMany({
-      where: { ...(date ? { date } : {}), ...(project ? { project } : {}) },
+      where: { AND: [scope, { ...(date ? { date } : {}), ...(project ? { project } : {}) }] },
       orderBy: { createdAt: "desc" },
       take: 500,
     });
