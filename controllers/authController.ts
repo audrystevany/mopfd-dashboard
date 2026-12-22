@@ -17,6 +17,7 @@ import {
   mfaRequiredFor, signMfaTicket, readMfaTicket, beginEnrollment, confirmEnrollment,
   verifySecondFactor, disableMfa, regenerateRecoveryCodes, recoveryCodesLeft,
 } from "../lib/mfa";
+import { TWO_FACTOR_ENABLED } from "../src/lib/features";
 
 // ============================================================================
 // Autentikasi - login pakai ID Karyawan ATAU email + password.
@@ -146,7 +147,9 @@ export async function login(req: Request, res: Response) {
     // Langkah ke-2. Hitungan gagal SENGAJA belum di-reset di sini - kalau
     // di-reset, orang yang tahu password bisa menebak kode 2FA tanpa batas
     // (login ulang tiap 4x salah).
-    if (user.totpEnabled) {
+    // Demo (TWO_FACTOR_ENABLED=false): langkah kode dilewati walau user
+    // pernah memasang 2FA.
+    if (TWO_FACTOR_ENABLED && user.totpEnabled) {
       res.json({ mfaRequired: true, mfaToken: signMfaTicket(user, "verify", remember === true) });
       return;
     }
@@ -630,6 +633,7 @@ export async function mfaStatus(req: AuthenticatedRequest, res: Response) {
   try {
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
     res.json({
+      available: TWO_FACTOR_ENABLED,
       enabled: user.totpEnabled,
       required: mfaRequiredFor(user.role),
       recoveryCodesLeft: user.totpEnabled ? await recoveryCodesLeft(user.id) : 0,
@@ -642,6 +646,10 @@ export async function mfaStatus(req: AuthenticatedRequest, res: Response) {
 
 export async function mfaSetup(req: AuthenticatedRequest, res: Response) {
   try {
+    if (!TWO_FACTOR_ENABLED) {
+      res.status(403).json({ error: "Verifikasi 2 langkah dimatikan di versi demo." });
+      return;
+    }
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
     if (user.totpEnabled) {
       res.status(409).json({ error: "Verifikasi 2 langkah sudah aktif." });
@@ -656,6 +664,10 @@ export async function mfaSetup(req: AuthenticatedRequest, res: Response) {
 
 export async function mfaEnable(req: AuthenticatedRequest, res: Response) {
   try {
+    if (!TWO_FACTOR_ENABLED) {
+      res.status(403).json({ error: "Verifikasi 2 langkah dimatikan di versi demo." });
+      return;
+    }
     const { code } = req.body as { code: string };
     const codes = await confirmEnrollment(req.user!.id, code);
     if (!codes) {

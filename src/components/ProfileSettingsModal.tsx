@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, User, Mail, IdCard, ShieldCheck, KeyRound, Save, Smartphone, Download, Copy } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { getAccessToken, setAccessToken, refreshAccessToken } from '../lib/auth';
+import { TWO_FACTOR_ENABLED } from '../lib/features';
 
 // ============================================================================
 // Pengaturan Profil - dibuka dari kartu user di sidebar.
@@ -128,6 +129,7 @@ export function ProfileSettingsModal({ user, onClose, onUpdated }: Props) {
           >
             Ganti Kata Sandi
           </button>
+          {TWO_FACTOR_ENABLED && (
           <button
             onClick={() => { setTab('keamanan'); setPesan(null); }}
             className={cn("px-3 py-1.5 text-[11px] font-bold rounded-t-lg border-b-2 transition-colors",
@@ -135,6 +137,7 @@ export function ProfileSettingsModal({ user, onClose, onUpdated }: Props) {
           >
             Keamanan (2FA)
           </button>
+          )}
         </div>
         <div className="border-b border-slate-100 mx-6" />
 

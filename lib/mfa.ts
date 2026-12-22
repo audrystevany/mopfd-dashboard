@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import QRCode from "qrcode";
 import { prisma } from "./prisma";
 import { env } from "./env";
+import { TWO_FACTOR_ENABLED } from "../src/lib/features";
 import { decryptSecret, encryptSecret, generateSecret, otpauthUri, verifyTotp } from "./totp";
 
 // ============================================================================
@@ -12,7 +13,7 @@ import { decryptSecret, encryptSecret, generateSecret, otpauthUri, verifyTotp } 
 // menyalakan sendiri di Pengaturan Akun.
 // ============================================================================
 export const MFA_REQUIRED_ROLES = ["Super Admin", "Admin", "HR & Payroll Mgr"];
-export const mfaRequiredFor = (role: string) => MFA_REQUIRED_ROLES.includes(role);
+export const mfaRequiredFor = (role: string) => TWO_FACTOR_ENABLED && MFA_REQUIRED_ROLES.includes(role);
 
 const RECOVERY_CODE_COUNT = 10;
 const MFA_TICKET_TTL = "5m";

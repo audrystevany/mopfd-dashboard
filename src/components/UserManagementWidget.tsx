@@ -6,6 +6,7 @@ import { cn } from '../lib/utils';
 import { Role } from '../types';
 import { useConfirm } from '../context/ConfirmContext';
 import { useAppContext } from '../store';
+import { TWO_FACTOR_ENABLED } from '../lib/features';
 
 // ============================================================================
 // Manajemen Pengguna - tempat admin menyetujui akun hasil pendaftaran mandiri
@@ -181,6 +182,7 @@ Semua sesi akun ini akan dikeluarkan.` +
         )}>
           {u.emailVerified ? 'Email terverifikasi' : 'Email belum diverifikasi'}
         </span>
+        {TWO_FACTOR_ENABLED && (
         <span className={cn(
           "inline-block mt-1 ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase",
           u.totpEnabled ? "bg-emerald-100 text-emerald-700"
@@ -188,6 +190,7 @@ Semua sesi akun ini akan dikeluarkan.` +
         )} title={!u.totpEnabled && ROLE_WAJIB_2FA.includes(u.role) ? 'Akan diminta memasang Google Authenticator saat masuk berikutnya' : undefined}>
           {u.totpEnabled ? '2FA aktif' : ROLE_WAJIB_2FA.includes(u.role) ? '2FA wajib, belum dipasang' : '2FA tidak aktif'}
         </span>
+        )}
       </td>
       <td className="py-3 px-4 font-mono text-slate-600">{u.employeeId || '-'}</td>
       <td className="py-3 px-4">
@@ -260,7 +263,7 @@ Semua sesi akun ini akan dikeluarkan.` +
               <Unlock className="w-3.5 h-3.5" />
             </button>
           )}
-          {u.totpEnabled && (
+          {TWO_FACTOR_ENABLED && u.totpEnabled && (
             <button
               onClick={() => handleReset2fa(u)}
               className="p-1.5 bg-slate-50 hover:bg-amber-50 text-slate-500 hover:text-amber-600 rounded transition-colors border border-slate-200"
