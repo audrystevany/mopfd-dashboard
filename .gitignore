@@ -14,3 +14,6 @@ logs/
 *.backup
 
 /src/generated/prisma
+
+# Hasil build & link proyek Vercel
+.vercel/

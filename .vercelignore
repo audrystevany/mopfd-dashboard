@@ -1,0 +1,13 @@
+# File yang TIDAK ikut di-upload saat deploy lewat Vercel CLI (`vercel`).
+# Rahasia diisi lewat Vercel -> Settings -> Environment Variables, bukan .env.
+.env
+.env.*
+!.env.example
+node_modules
+dist
+.vercel
+backup
+logs
+*.log
+*.dump
+*.backup
